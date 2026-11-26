@@ -211,6 +211,7 @@
         "Say what the code does today, not what its names suggest (\"Say what it does today\" in writing-descriptions.md): if a part, a flow step or a tour stop is a placeholder that only replies or stores nothing yet, say so.",
         "Paths are relative to the codebase root and use forward slashes. With several repos side by side, they start with the repo folder, e.g. `api-service/src/**`.",
         "If you were given your last architecture.json and what the build said about it, fix every error the build names, and give each sizeable directory under \"unassigned, by directory\" a home (or an `ignore` entry for things that aren't the system: generated code, vendored copies, fixtures). Reword every label and summary a \"plain language:\" warning names, using the plain phrase it suggests, and split a part the build says holds many files in folders of their own into children by feature area. Keep the rest as it was.",
+        "Language: a map is in English unless the user wants it in Chinese. If the user asks for a Chinese map, set architecture.json's `project.language` to \"zh\", and write project.summary and every label, summary, flow and tour stop in Simplified Chinese, with paths, HTTP methods, URLs and code identifiers left as they are (\"Writing in Chinese\" in writing-descriptions.md).",
         "Submit the complete architecture.json."
       ],
       "writes": "floorplan/architecture.json",
@@ -251,6 +252,7 @@
         "Do only what you were asked to do (and if the last build reported errors, fix those too): fix the build errors it names (usually a flow step, tour stop or annotation pointing at a file that was deleted or moved); or give the new directories listed under \"unassigned, by directory\" a home, with globs on the right node or a new node (or an `ignore` entry for things that aren't the system); or, after a large change, re-read the summaries of the parts that gained or lost many files and check the flows still hold.",
         "Look at the code with your tools where you need to. Keep every node id, and every label and summary that's still right, exactly as it is: other files refer to the ids.",
         "Write anything new in the same style as the rest: plain language unless `audience` is \"developers\" (writing-descriptions.md), saying what the code does today. If the last build gave \"plain language:\" warnings for parts you add or change, reword those.",
+        "When `project.language` is \"zh\", write every label, summary and note you add or change in Simplified Chinese, following \"Writing in Chinese\" in writing-descriptions.md.",
         "Submit the complete updated architecture.json."
       ],
       "writes": "floorplan/architecture.json",
@@ -273,6 +275,7 @@
         "The file to fill in already has an entry for everything the worksheet lists. Fill in every empty description and improve every name. Don't change, add or remove keys: they're how the build matches entries to files and endpoints. Endpoint keys are \"METHOD /path\" exactly as the worksheet prints them.",
         "Entries the worksheet marks REVIEW already have a description, but their code changed: update the name and description if the change matters, then drop the `review` field. Leave entries the worksheet doesn't list exactly as they are.",
         "Be consistent within the file: sibling files should read as a set, and two siblings should never get nearly the same description.",
+        "When the map's language is Chinese (`project.language` is \"zh\"), write every name and description in Simplified Chinese, following \"Writing in Chinese\" in writing-descriptions.md.",
         "Submit the whole file, every entry included."
       ],
       "writes": "{worksheet.descriptions}",

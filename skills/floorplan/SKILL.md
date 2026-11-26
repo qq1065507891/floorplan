@@ -84,7 +84,7 @@ The codebase root is the argument if one was given, otherwise the current direct
 
    Every node needs a `summary`.
 
-   **Language.** A map is in English unless the user asks for Chinese: set `"language": "zh"` in `architecture.json` and write every name, summary, description, flow and tour stop in Chinese (the map's title and page language follow it). In Chinese, keep paths, method/URL and code identifiers as they are.
+   **Language.** A map is in English unless the user asks for Chinese: set `project.language` to `"zh"` in `architecture.json`, and write `project.summary`, every name, summary, description, flow and tour stop in Simplified Chinese (the map's title and the page's language follow it). Keep paths, HTTP methods/URLs and code identifiers as they are, use full-width punctuation, and avoid translationese: "Writing in Chinese" in references/writing-descriptions.md has the style rules.
 
    **Audience.** The people opening this map are usually the app's owners, often non-technical builders who made it with AI. Unless the user asks for a developer-facing map, leave `"audience"` unset or set it to `"everyone"`, and write every `project.summary`, node `label`/`summary`, and file/route description in plain language (see "Plain language" in references/writing-descriptions.md). Use short labels like "Main server" rather than "Shop API (Flask)". Paths and method/URL stay visible on the cards, so descriptions only need to say what the thing is for. And say what the code does today, not what its names suggest: when a part is mostly placeholders, its summary says so ("Say what it does today" in references/writing-descriptions.md).
 

@@ -171,6 +171,15 @@ On a map for everyone, `build.mjs` warns when a part's `label` or `summary` in a
 
 For `"developers"`, the ✗ column is closer to right (minus the filler). Same rules otherwise: one sentence, verb first, specific.
 
+## Writing in Chinese
+
+When the map says `"language": "zh"` (or the user asks for a Chinese map), every name, summary, description, flow and tour note is in Simplified Chinese. Same rules as above, plus:
+
+- Write Simplified Chinese in short, verb-first sentences. Names are 2–5 characters, noun or verb-object phrases: "主服务器", "让订单发货".
+- Keep code identifiers, file paths, HTTP methods and URLs exactly as the code has them; don't translate framework or product names (Stripe, Supabase, Express) when they are the thing itself.
+- Use full-width Chinese punctuation and no space between Chinese words. Drop translationese: prefer "处理订单" over "用于处理订单的".
+- Don't invent: say only what the code shows. This matters more in Chinese, where a smooth sentence can hide a guess.
+
 ## How to work
 
 1. Read the worksheet. It lists each file's definitions, docstrings, what it uses, and which files import it, send it web requests or name it (`imported by`, `sent web requests by`, `named in`). It quotes the code of each endpoint it lists and the whole of very short files. That's enough for most files.
