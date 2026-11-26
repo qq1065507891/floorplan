@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Floorplan 提问",
-    "description": "用当前 DSH 模型回答 Floorplan 地图里的问题，只通过本机回环路由访问。"
-  }
-}

@@ -1,4 +1,0 @@
-- insert:
-    - id: floorplan-ask-v2
-      name: '@local/floorplan-ask-v2'
-      config: {}
