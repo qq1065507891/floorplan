@@ -6,7 +6,9 @@ import { Buffer } from 'node:buffer';
 export const PREFIX = '/api/floorplan-ask';
 export const TOKEN_HEADER = 'x-floorplan-token';
 export const PLUGIN = 'floorplan-ask';
-export const MAX_BODY = 64 * 1024;
+// The map's server sends the question plus a map summary of at most 40,000 characters (about 120 KB in
+// Chinese); leave room for that and the JSON wrapper.
+export const MAX_BODY = 256 * 1024;
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const LOOPBACK_PEERS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
@@ -82,9 +84,15 @@ export function routeOf(ctx, config = {}) {
   };
 }
 
-export async function askModel({ llm, route, question, system, timeoutMs = 120000 }) {
+export async function askModel({ llm, route, question, system, timeoutMs = 120000, signal }) {
   if (!llm || typeof llm.stream !== 'function') throw new Error('the llm service is not available');
   const controller = new AbortController();
+  // A caller's signal (the map tab went away) and our own timeout both stop the model call.
+  const onAbort = () => controller.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(new Error('timed out')), timeoutMs);
   let text = '';
   let finish = null;
@@ -105,6 +113,7 @@ export async function askModel({ llm, route, question, system, timeoutMs = 12000
     }
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener?.('abort', onAbort);
   }
   if (finish && finish.kind !== 'stop') {
     throw new Error(finish.failure?.message || `the model stopped with ${finish.kind}`);
@@ -129,21 +138,29 @@ export function createHandler({ token, llm, version, getRoute, log = () => {} })
         return reply(res, 200, { ok: true, plugin: PLUGIN, version, ...getRoute(), providers: providerIds() });
       }
       if (leaf === 'ask') {
-        let body;
+        // The map may go away mid-answer (a closed tab, a reload): stop the model call with it.
+        const controller = new AbortController();
+        const gone = () => { if (!res.writableEnded) controller.abort(); };
+        res.on?.('close', gone);
         try {
-          body = await readJsonBody(req);
-        } catch (error) {
-          return reply(res, 400, { error: error.message });
-        }
-        const question = String(body?.question ?? '').trim();
-        if (!question) return reply(res, 400, { error: 'question is empty' });
-        try {
+          let body;
+          try {
+            body = await readJsonBody(req);
+          } catch (error) {
+            return reply(res, 400, { error: error.message });
+          }
+          const question = String(body?.question ?? '').trim();
+          if (!question) return reply(res, 400, { error: 'question is empty' });
           const route = getRoute();
-          const answer = await askModel({ llm, route, question, system: body?.system ? String(body.system) : undefined });
+          const answer = await askModel({ llm, route, question, signal: controller.signal, system: body?.system ? String(body.system) : undefined });
+          if (controller.signal.aborted) return;
           return reply(res, 200, { ...answer, plugin: PLUGIN, version });
         } catch (error) {
+          if (controller.signal.aborted) return; // the map closed; nobody is waiting for this answer
           log('ask failed:', error?.message);
           return reply(res, 502, { error: error?.message || 'the model call failed' });
+        } finally {
+          res.off?.('close', gone);
         }
       }
       return reply(res, 404, { error: 'not found' });

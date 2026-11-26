@@ -76,11 +76,12 @@ test('it reaches the internet in one place: the waitlist, only when someone sign
   assert.match(read(path.join(SKILL, 'assets', 'serve.mjs')), /server\.listen\(port, '127\.0\.0\.1'\);/);
   assert.doesNotMatch(read(path.join(SKILL, 'assets', 'serve.mjs')), /\.listen\([^)]*(0\.0\.0\.0|::)/);
 
-  // every request: to the map's own server, the DSH plugin on loopback, except the one waitlist call
-  const LOCAL = /^(['"`]\/|s\.url \+)/;
+  // every request: to the map's own server, the DSH plugin on loopback (endpoint.url is checked to be a
+  // loopback address when it is read), except the one waitlist call
+  const LOCAL = /^(['"`]\/|s\.url \+|`\$\{(?:endpoint|cli\.endpoint)\.url\})/;
   const calls = find(/\bfetch\(\s*([^,)]+)/).map((x) => ({ ...x, arg: x.m[1].trim() }));
   const outside = calls.filter((c) => !LOCAL.test(c.arg));
-  assert.deepEqual(outside.map((c) => `${c.file}: fetch(${c.arg}`), ['assets/serve.mjs: fetch(WAITLIST_URL', 'assets/serve.mjs: fetch(`${cli.endpoint.url}/ask`'], `requests that leave this computer. ${UPDATE}`);
+  assert.deepEqual(outside.map((c) => `${c.file}: fetch(${c.arg}`), ['assets/serve.mjs: fetch(WAITLIST_URL'], `requests that leave this computer. ${UPDATE}`);
   // the DSH endpoint is only ever a loopback address, read from the plugin's own 0600 file
   assert.match(read(path.join(SKILL, 'assets', 'serve.mjs')), /readJson\(file\)/);
   assert.match(read(path.join(SKILL, 'assets', 'serve.mjs')), /\['127\.0\.0\.1', 'localhost', '::1'\]/);
@@ -183,4 +184,17 @@ test('checksums tell an exact copy of a release from a changed one', async () =>
     assert.match(diff.out, /Changed:\n {2}skills\/floorplan\/scripts\/build\.mjs/);
     assert.match(diff.out, /Not in the release:\n {2}skills\/floorplan\/scripts\/extra\.mjs/);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('the DSH plugin is as quiet as the skill: no network of its own, loopback only', () => {
+  const dir = path.join(REPO, 'dsh', 'floorplan-ask');
+  const files = allFiles(dir).map((f) => path.join(dir, f)).filter((f) => /\.(mjs|js|json)$/.test(f));
+  for (const f of files) {
+    const text = read(f);
+    assert.doesNotMatch(text, /\bfetch\s*\(/, `${path.relative(REPO, f)} calls the DSH llm service; it must not fetch. ${UPDATE}`);
+    for (const m of text.matchAll(/https?:\/\/([^\s"'`)]+)/g)) {
+      const host = m[1].split('/')[0];
+      assert.match(host, /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/, `${path.relative(REPO, f)}: only loopback addresses. ${UPDATE}`);
+    }
+  }
 });

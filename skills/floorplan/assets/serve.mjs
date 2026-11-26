@@ -167,6 +167,18 @@ const findDsh = () => {
   const endpoint = readDshEndpoint();
   return endpoint ? { cmd: endpoint.url, args: [], path: 'DSH endpoint', endpoint } : null;
 };
+/** Is the plugin behind this endpoint actually there? One short loopback call, answered by the plugin itself. */
+async function probeDsh(endpoint, timeoutMs = 1500) {
+  try {
+    const r = await fetch(`${endpoint.url}/health`, {
+      headers: { 'x-floorplan-token': endpoint.token }, signal: AbortSignal.timeout(timeoutMs), redirect: 'error',
+    });
+    if (!r.ok) return null;
+    const data = await r.json();
+    if (!data || data.ok === false) return null;
+    return { provider: String(data.provider || endpoint.provider), model: String(data.model || endpoint.model) };
+  } catch { return null; }
+}
 // The agents that can answer, one entry each: what it's called, where to get it, how to find it, how to
 // run one request (run, below), and whether its answers are held to a schema (structured). Changing a
 // blueprint from the map needs that, so Change is offered only with a structured engine. schemaFile: the
@@ -198,6 +210,21 @@ const isEngine = (k) => typeof k === 'string' && Object.hasOwn(ENGINES, k);
 const want = isEngine(asked) ? asked : isEngine(builtBy) ? builtBy : 'claude';
 let engine = null, cli = null;
 for (const k of isEngine(asked) ? [asked] : [want, ...Object.keys(ENGINES).filter((k) => k !== want && k !== 'dsh')]) { cli = ENGINES[k].find(); if (cli) { engine = k; break; } }
+// A stale endpoint file (DSH stopped, the plugin unloaded, another machine's URL) must not make every question
+// fail: ask the plugin to prove it is there, and fall back to a CLI when it is not. A live answer also carries
+// the provider and model to show, in case the model changed since the endpoint file was written.
+if (engine === 'dsh') {
+  const alive = await probeDsh(cli.endpoint);
+  if (alive) { cli.endpoint.provider = alive.provider; cli.endpoint.model = alive.model; }
+  else {
+    cli = null; engine = null;
+    for (const k of [want, 'claude', 'codex']) {
+      if (k === 'dsh' || !isEngine(k)) continue;
+      const found = ENGINES[k].find();
+      if (found) { cli = found; engine = k; break; }
+    }
+  }
+}
 const canChange = !engine || ENGINES[engine].structured;
 // Started from inside a Claude Code or Codex session? Don't let the CLI think it's nested in it.
 function cliEnv() {
@@ -347,6 +374,15 @@ function parseAnswer(ev) {
   for (const cand of [t, fence?.[1], t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)]) { try { const v = JSON.parse(cand); if (v && typeof v === 'object') return v; } catch {} }
   return { title: 'Answer', answer: t, items: [] };
 }
+/** Did this text already hold a JSON object (fenced or bare)? */
+function isStructured(text) {
+  const t = String(text || '');
+  const fence = /```(?:json)?\s*([\s\S]*?)```/.exec(t);
+  for (const cand of [t, fence?.[1], t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)]) {
+    try { const v = JSON.parse(cand); if (v && typeof v === 'object') return true; } catch {}
+  }
+  return false;
+}
 const failCode = (msg) => /not logged in|logged out|\/login|log ?in again|sign in|authenticat|unauthori[sz]ed|\b401\b/i.test(msg) ? 'not_logged_in'
   : /usage limit|rate limit|too many requests|\b429\b/i.test(msg) ? 'rate_limited' : 'cli_error';
 // Claude Code: `claude -p` with read-only tools, answering in the schema; follow-ups resume its session
@@ -438,7 +474,10 @@ function mapContext() {
     for (const r of routes) lines.push(`- ${r.m} ${r.p}${r.name ? ` — ${r.name}` : ''}${r.d ? `: ${r.d}` : ''}`);
   }
   const text = lines.join('\n');
-  return text.length > 100000 ? `${text.slice(0, 100000)}\n…(the rest of the map was left out)` : text;
+  // The plugin refuses request bodies over MAX_BODY (256 KB); 40,000 characters is ~120 KB in Chinese and
+  // leaves room for the instructions, the schema and the question.
+  const LIMIT = 40000;
+  return text.length > LIMIT ? `${text.slice(0, LIMIT)}\n…(the rest of the map was left out)` : text;
 }
 /** Asks the floorplan-ask DSH plugin one question over loopback and resolves with its answer. */
 function runDshAgent(res, send, body) {
@@ -454,15 +493,22 @@ function runDshAgent(res, send, body) {
   const asked = (async () => {
     const question = String(body.question || '').slice(0, 4000);
     const system = `${mode.instructions}\n\n${mapContext()}\n\nReturn only one JSON object matching this schema: ${JSON.stringify(mode.schema)}`;
-    const r = await fetch(`${cli.endpoint.url}/ask`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-floorplan-token': cli.endpoint.token },
-      body: JSON.stringify({ question, system }),
-      signal: controller.signal,
-    });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data?.error || `DSH answered with ${r.status}`);
-    return parseAnswer({ result: data.answer });
+    const post = async (ask) => {
+      const r = await fetch(`${cli.endpoint.url}/ask`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-floorplan-token': cli.endpoint.token },
+        body: JSON.stringify({ question: ask, system }),
+        signal: controller.signal,
+        redirect: 'error',
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data?.error || `DSH answered with ${r.status}`);
+      return String(data.answer ?? '');
+    };
+    const answer = await post(question);
+    // One retry when the model answered in prose: the plugin takes no tools, so asking again is cheap.
+    const again = isStructured(answer) ? null : await post(`${question}\n\nReply with only one JSON object, no other text.`);
+    return parseAnswer({ result: again ?? answer });
   })().finally(() => clearTimeout(timer));
   asked.catch(() => {}); // the request raced below may lose; its failure is the answer's only if it wins
   return Promise.race([asked, gone]);

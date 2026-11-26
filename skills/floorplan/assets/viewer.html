@@ -2354,7 +2354,7 @@ if (EXPORTED) {
   made.append('Made with', logo, name, free);
   $('#stage').appendChild(made);
 }
-document.title = revealHidden(`${G.project.name} map`);
+document.title = revealHidden(G.meta?.language === 'zh' ? `${G.project.name} 地图` : `${G.project.name} map`);
 // Links that open a new window. Where the browser keeps storage they work as they always have. Where it doesn't
 // (usually a sandboxed frame, which tends to block new windows too) they go through openWindow, which can tell
 // when a window was blocked and shows the address instead of nothing happening. Ctrl-, ⌘-, Shift- and

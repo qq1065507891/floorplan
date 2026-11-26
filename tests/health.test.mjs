@@ -184,3 +184,19 @@ test('a Chinese map writes health findings and what was checked in Chinese, and 
     assert.deepEqual(zh.issues.map((i) => i.severity), en.issues.map((i) => i.severity), 'severities stay the same');
   } finally { cleanup(enRoot); cleanup(zhRoot); }
 });
+
+test('a Chinese map counts the Supabase tables it checked instead of printing undefined', () => {
+  const files = {
+    'package.json': JSON.stringify({ name: 'sample' }),
+    'supabase/migrations/20240101000000_init.sql': 'create table public.items (id uuid primary key, name text);\n',
+  };
+  const root = makeProject(files, { arch: archWith('zh') });
+  try {
+    scanAndBuild(root);
+    const health = readGraph(root).health;
+    const row = health.checked.find((c) => c.check === 'supabase');
+    assert.ok(row, 'a Supabase check row');
+    assert.doesNotMatch(row.text, /undefined/, `text was: ${row.text}`);
+    assert.match(row.text, /检查了迁移记录里的 1 张表/);
+  } finally { cleanup(root); }
+});

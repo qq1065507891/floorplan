@@ -60,3 +60,13 @@ test('the dictionary covers the chrome and is all non-empty Chinese', () => {
     assert.ok(dictionary()[key], `missing ${JSON.stringify(key)}`);
   }
 });
+
+test('a Chinese map translates text the panels add later, not only the static markup', () => {
+  const root = builtMap('zh');
+  try {
+    const page = html(root);
+    assert.match(page, /function translateInto\(/, 'the page has the in-place translator');
+    assert.match(page, /new MutationObserver\(/, 'new nodes are translated as they appear');
+    assert.match(page, /startTranslation\(\);/, 'translation starts with the page');
+  } finally { cleanup(root); }
+});

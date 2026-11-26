@@ -10,6 +10,7 @@ For what the plugin itself can and can't do on your computer (no hooks, MCP serv
 | Writing names and descriptions | Claude or Codex, through your session | the files it reads, the same as any other task you give it |
 | The map | your browser | nothing. Its layout engine and fonts are bundled into the file, so it works offline |
 | The map's server (`serve.mjs`) | your computer, listening on `127.0.0.1` only | nothing on its own |
+| Asking questions (DSH) | inside DSH, answered by DSH's current model | your question, and a summary of the map (names, descriptions, connections, endpoints, no source files). It goes to whichever model provider your DSH setup uses |
 | Asking questions (Claude Code CLI) | a `claude -p` session on your computer, with your account | your question, and the files Claude chooses to read |
 | Asking questions (Codex) | a `codex exec` run on your computer, with your ChatGPT sign-in, not saved to your Codex history | your question, and the files Codex chooses to read |
 | Changing a blueprint from the map | the same as asking questions, with Claude Code or Codex; the map's server then writes only the plan's files in `floorplan/` | your request, and the files the AI chooses to read |
@@ -17,7 +18,7 @@ For what the plugin itself can and can't do on your computer (no hooks, MCP serv
 | Exporting a copy | your computer: the map's server writes one HTML file | nothing. You decide who gets the file. It holds the map, plus Health or recent work only if you tick them, and never your folder path, git remotes or source code |
 | Floorplan Cloud waitlist (only if you sign up) | the map's server, to Floorplan's waitlist service | the email you typed or chose, and "just me" or "with my team". See [below](#floorplan-cloud-waitlist) |
 
-Floorplan has no analytics or telemetry, no dependencies to install, and no install scripts. Its only outside connection is the opt-in waitlist below, and nothing reaches it unless you sign up. The map's few links to documentation open only when you click them.
+Floorplan has no analytics or telemetry, no dependencies to install, and no install scripts. Its own outside connections are the opt-in waitlist below (nothing reaches it unless you sign up) and, when the `floorplan-ask` DSH plugin is installed, the question and map summary described above. The map's few links to documentation open only when you click them.
 
 The layout engine ([elkjs](https://github.com/kieler/elkjs) 0.9.3, EPL-2.0) and fonts (Inter and JetBrains Mono, SIL Open Font License) are bundled in `skills/floorplan/assets/vendor/` with their licenses, and every build copies them into the map.
 

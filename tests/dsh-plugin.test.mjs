@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 
 import {
-  PREFIX, TOKEN_HEADER, isLoopback, leafOf, askModel, createHandler,
+  MAX_BODY, PREFIX, TOKEN_HEADER, isLoopback, leafOf, askModel, createHandler,
 } from '../dsh/floorplan-ask/lib/ask.mjs';
 import {
   endpointFile, writeEndpoint, removeEndpoint, publishEndpoint,
@@ -129,12 +129,12 @@ test('every route refuses a request that is not from this machine', async () => 
   assert.equal(offPeer.status, 403);
 });
 
-test('ask refuses a body larger than 64KB', async () => {
+test('ask refuses a body larger than MAX_BODY', async () => {
   const { handler } = handlerUnderTest();
   const { status, json } = await call(handler, {
     method: 'POST',
     url: `${PREFIX}/ask`,
-    body: JSON.stringify({ question: 'x'.repeat(66 * 1024) }),
+    body: JSON.stringify({ question: 'x'.repeat(MAX_BODY) }),
   });
   assert.equal(status, 400);
   assert.match(json.error, /too large/i);
@@ -234,4 +234,53 @@ test('apply registers the loopback route and publishes the endpoint, and dispose
     else process.env.FLOORPLAN_ASK_ENDPOINT = previous;
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the plugin accepts the map summary the server sends, and still refuses huge bodies', async () => {
+  assert.ok(MAX_BODY >= 256 * 1024, `MAX_BODY ${MAX_BODY} must hold a 40,000-character map summary`);
+  const { handler } = handlerUnderTest();
+  const system = 'x'.repeat(200 * 1024);
+  const ok = await call(handler, { method: 'POST', url: `${PREFIX}/ask`, body: JSON.stringify({ question: 'hi', system }) });
+  assert.equal(ok.status, 200);
+  const tooBig = await call(handler, { method: 'POST', url: `${PREFIX}/ask`, body: JSON.stringify({ question: 'x'.repeat(MAX_BODY) }) });
+  assert.equal(tooBig.status, 400);
+  assert.match(tooBig.json.error, /too large/i);
+});
+
+function responseWithClose() {
+  const res = response();
+  const listeners = new Map();
+  res.on = (name, fn) => { listeners.set(name, [...(listeners.get(name) || []), fn]); return res; };
+  res.off = (name, fn) => { listeners.set(name, (listeners.get(name) || []).filter((f) => f !== fn)); return res; };
+  res.emit = (name) => { for (const fn of listeners.get(name) || []) fn(); };
+  res.writableEnded = false;
+  return res;
+}
+
+test('the model call stops when the map closes the tab', async () => {
+  let signal = null;
+  const llm = {
+    listProviders: () => [],
+    stream(options) {
+      signal = options.signal;
+      return (async function* generate() {
+        if (options.signal.aborted) throw new Error('aborted');
+        await new Promise((resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      })();
+    },
+  };
+  const handler = createHandler({ token: 'tok', llm, version: VERSION, getRoute: () => ROUTE, log: () => {} });
+  const req = request({ method: 'POST', url: `${PREFIX}/ask`, body: JSON.stringify({ question: 'hi' }) });
+  const res = responseWithClose();
+  handler(req, res);
+  for (let i = 0; i < 100 && !signal; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(signal, 'the handler started the model call');
+  res.writableEnded = false;
+  res.emit('close');
+  for (let i = 0; i < 100 && !signal.aborted; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(signal.aborted, true, 'the signal the model got was aborted');
+  assert.equal(res.status, 0, 'no reply was written after the map left');
 });

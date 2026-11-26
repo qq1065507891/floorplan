@@ -57,3 +57,12 @@ test('a language the map does not have fails the build, naming the field', () =>
     });
   } finally { cleanup(root); }
 });
+
+test('a Chinese map also sets the browser tab title in Chinese once the page runs', () => {
+  const root = builtMap('zh');
+  try {
+    const page = html(root);
+    assert.ok(page.includes("document.title = revealHidden(G.meta?.language === 'zh' ? `${G.project.name} 地图` : `${G.project.name} map`);"),
+      'the runtime title follows the map language');
+  } finally { cleanup(root); }
+});

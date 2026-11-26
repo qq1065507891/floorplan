@@ -2261,7 +2261,7 @@ function whatWasChecked({ graph, scan, perRepo, live, usesSupabase, supabaseTabl
   else if (servers.length) add('endpoints', LABELS.endpoints, false, L(`not checked: no endpoints found, but ${servers[0].file} looks like it runs a server (${servers[0].what})${servers.length > 1 ? `, and so ${servers.length === 2 ? 'does 1 other file' : `do ${servers.length - 1} other files`}` : ''}. Its endpoints may be set up in a way Floorplan doesn’t recognise yet, so nothing checked whether they need a login.`, `没有检查：没找到接口，但 ${servers[0].file} 看起来会跑服务器（${servers[0].what}）${servers.length > 1 ? `，另外还有 ${servers.length - 1} 个文件也是` : ''}。它的接口可能用了 Floorplan 还不认识的写法，所以没有检查是否需要登录。`), true);
   else add('endpoints', LABELS.endpoints, false, L('not checked: no endpoints found. If your app has a server, it may use a setup Floorplan doesn’t recognise yet.', '没有检查：没找到接口。如果你的应用有服务器，可能用了 Floorplan 还不认识的写法。'));
 
-  if (usesSupabase && supabaseTables) add('supabase', LABELS.supabase, true, L(`checked ${plural(supabaseTables, 'table')} in the migrations`, `检查了迁移记录里的 ${supabaseTables.length} 张表`));
+  if (usesSupabase && supabaseTables) add('supabase', LABELS.supabase, true, L(`checked ${plural(supabaseTables, 'table')} in the migrations`, `检查了迁移记录里的 ${supabaseTables} 张表`));
   else if (usesSupabase) add('supabase', LABELS.supabase, false, L('not checked: the app uses Supabase, but no migrations that create tables were found. Tables made in the Supabase dashboard can’t be checked from the code.', '没有检查：应用用了 Supabase，但没找到建表的迁移。在 Supabase 面板里建的表，从代码里检查不了。'), true);
   else add('supabase', LABELS.supabase, false, L('no Supabase found', '没有发现 Supabase'));
 

@@ -136,3 +136,19 @@ test('a part with many files in folders of its own gets a gentle warning naming 
     assert.deepEqual(build(p).json.partsToSplit, []);
   } finally { cleanup(p); }
 });
+
+test('a Chinese map is not held to the English plain-language list', () => {
+  const p = shopApp();
+  try {
+    const arch = readJson(ARCH_FILE(p));
+    arch.project.language = 'zh';
+    arch.nodes = [{ id: 'api', label: 'API client', kind: 'service', summary: 'The Express server and its middleware.', paths: ['shop-api/**'] }];
+    writeJson(ARCH_FILE(p), arch);
+    run('scan.mjs', p);
+    const { code, json } = build(p);
+    assert.equal(code, 0);
+    assert.equal(json.plainLanguage.checked, false);
+    assert.equal(json.plainLanguage.count, 0);
+    assert.equal(json.warnings.filter((w) => /plain language/.test(w)).length, 0);
+  } finally { cleanup(p); }
+});

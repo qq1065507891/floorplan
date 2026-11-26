@@ -13,16 +13,23 @@ let root;
 const servers = [];
 const dshServers = [];
 
-/** A stand-in for the floorplan-ask plugin: records each request, answers with a small JSON answer. */
-async function fakeDsh() {
+/** A stand-in for the floorplan-ask plugin: records each request, answers health and questions. */
+async function fakeDsh(answers = []) {
   const calls = [];
   const server = http.createServer((req, res) => {
+    if (req.method === 'GET' && /\/health$/.test(req.url)) {
+      calls.push({ url: req.url, headers: req.headers, body: null });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, plugin: 'floorplan-ask', version: '1.0.0', provider: 'deepseek-official', model: 'deepseek-flash' }));
+      return;
+    }
     let raw = '';
     req.on('data', (d) => { raw += d; });
     req.on('end', () => {
       calls.push({ url: req.url, headers: req.headers, body: raw ? JSON.parse(raw) : null });
+      const answer = answers.length ? answers.shift() : JSON.stringify({ title: 'Mapped', answer: 'mapped' });
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ answer: JSON.stringify({ title: 'Mapped', answer: 'mapped' }) }));
+      res.end(JSON.stringify({ answer }));
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -93,7 +100,7 @@ test('a map built under DSH asks the DSH plugin over loopback and gets its answe
   assert.equal(answer.answer, 'mapped');
   assert.equal(pick(events, 'start').length, 1);
 
-  const [call] = fake.calls;
+  const [call] = fake.calls.filter((c) => c.body);
   assert.equal(call.url, '/api/floorplan-ask/ask');
   assert.equal(call.headers['x-floorplan-token'], 'dsh-token');
   assert.equal(call.body.question, 'How do refunds work?');
@@ -114,4 +121,88 @@ test('a map built under Claude Code never falls back to DSH, even with the endpo
   assert.equal(s.health.engine, 'claude');
   await ask(s, 'How do refunds work?');
   assert.deepEqual(fake.calls, [], 'DSH was never asked');
+});
+
+test('a stale endpoint file is ignored, and Ask says it is unavailable', async () => {
+  const endpoint = writeEndpoint('http://127.0.0.1:1/api/floorplan-ask');
+  const s = await serve({
+    FLOORPLAN_ENGINE: 'dsh', FLOORPLAN_DSH_ENDPOINT: endpoint,
+    FLOORPLAN_CLAUDE: path.join(root, 'no-such-claude'), FLOORPLAN_CODEX: path.join(root, 'no-such-codex'),
+  });
+  assert.equal(s.page.cli, false);
+  assert.equal(s.page.engine, null);
+  assert.equal(s.health.cli, false);
+  const events = await ask(s, 'How do refunds work?');
+  assert.equal(pick(events, 'failure')[0].code, 'cli_missing');
+});
+
+test('an endpoint file that points off this machine is ignored', async () => {
+  const endpoint = writeEndpoint('http://example.com/api/floorplan-ask');
+  const s = await serve({
+    FLOORPLAN_ENGINE: 'dsh', FLOORPLAN_DSH_ENDPOINT: endpoint,
+    FLOORPLAN_CLAUDE: path.join(root, 'no-such-claude'), FLOORPLAN_CODEX: path.join(root, 'no-such-codex'),
+  });
+  assert.equal(s.page.cli, false);
+  assert.equal(s.page.engine, null);
+});
+
+test('with no CLI installed, a map built under Claude Code never silently uses DSH', async () => {
+  run('build.mjs', root, '--no-claude-md', '--agent', 'claude');
+  try {
+    const fake = await fakeDsh();
+    const endpoint = writeEndpoint(fake.url);
+    const s = await serve({
+      FLOORPLAN_ENGINE: '', FLOORPLAN_DSH_ENDPOINT: endpoint,
+      FLOORPLAN_CLAUDE: path.join(root, 'no-such-claude'), FLOORPLAN_CODEX: path.join(root, 'no-such-codex'),
+    });
+    assert.equal(s.page.cli, false);
+    assert.equal(s.page.engine, null);
+    await ask(s, 'How do refunds work?');
+    assert.deepEqual(fake.calls.filter((c) => c.body), [], 'DSH was never asked');
+  } finally {
+    run('build.mjs', root, '--no-claude-md', '--agent', 'dsh');
+  }
+});
+
+test('an answer in prose is asked once more for the JSON object', async () => {
+  const fake = await fakeDsh(['I think refunds work like this: a customer asks, and money comes back.', JSON.stringify({ title: 'Refunds', answer: 'refunds' })]);
+  const endpoint = writeEndpoint(fake.url);
+  const s = await serve({
+    FLOORPLAN_ENGINE: 'dsh', FLOORPLAN_DSH_ENDPOINT: endpoint,
+    FLOORPLAN_CLAUDE: path.join(root, 'no-such-claude'), FLOORPLAN_CODEX: path.join(root, 'no-such-codex'),
+  });
+  const events = await ask(s, 'How do refunds work?');
+  assert.deepEqual(pick(events, 'failure'), []);
+  assert.equal(pick(events, 'answer')[0].answer, 'refunds');
+  const questions = fake.calls.filter((c) => c.body).map((c) => c.body.question);
+  assert.equal(questions.length, 2);
+  assert.match(questions[1], /Reply with only one JSON object/);
+});
+
+test('a big map is cut down to a summary the plugin accepts', async () => {
+  const graphFile = path.join(root, 'floorplan', 'graph.json');
+  const original = fs.readFileSync(graphFile, 'utf8');
+  try {
+    const graph = JSON.parse(original);
+    graph.nodes = Array.from({ length: 1200 }, (_, i) => ({
+      id: `part-${i}`, label: `部分 ${i}`, kind: 'module', summary: '这是一段用来把地图摘要撑大的说明文字。'.repeat(4),
+    }));
+    graph.files = []; graph.routes = []; graph.flows = []; graph.tour = [];
+    fs.writeFileSync(graphFile, JSON.stringify(graph));
+    const fake = await fakeDsh();
+    const endpoint = writeEndpoint(fake.url);
+    const s = await serve({
+      FLOORPLAN_ENGINE: 'dsh', FLOORPLAN_DSH_ENDPOINT: endpoint,
+      FLOORPLAN_CLAUDE: path.join(root, 'no-such-claude'), FLOORPLAN_CODEX: path.join(root, 'no-such-codex'),
+    });
+    const events = await ask(s, 'What is in this map?');
+    assert.deepEqual(pick(events, 'failure'), []);
+    const [call] = fake.calls.filter((c) => c.body);
+    // the map part is capped at 40,000 characters; the instructions and answer schema ride along
+    assert.ok(call.body.system.length <= 46000, `summary was ${call.body.system.length} characters`);
+    assert.match(call.body.system, /the rest of the map was left out/);
+    assert.ok(Buffer.byteLength(JSON.stringify(call.body)) < 256 * 1024, 'the request fits the plugin body limit');
+  } finally {
+    fs.writeFileSync(graphFile, original);
+  }
 });
