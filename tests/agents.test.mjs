@@ -6,13 +6,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { lib, shopApp, run, readGraph, readJson, cleanup } from './helpers.mjs';
 
-const { detectAgent, cliLabel } = await lib('agent.mjs');
+const { AGENTS, detectAgent, cliLabel } = await lib('agent.mjs');
 
 test('Codex is recognised by the variables it sets for every command', () => {
   assert.equal(detectAgent({}, { CODEX_THREAD_ID: 'abc' }), 'codex');
   assert.equal(detectAgent({}, { CODEX_SESSION_ID: 'abc' }), 'codex');
   assert.equal(detectAgent({}, {}), 'claude');
   assert.equal(detectAgent({}, { CLAUDECODE: '1' }), 'claude');
+});
+
+test('DSH is recognised by the variables a DSH session sets', () => {
+  assert.deepEqual(AGENTS, ['claude', 'codex', 'dsh', 'none']);
+  assert.equal(detectAgent({}, { DSH_SESSION_ID: 'x' }), 'dsh');
+  assert.equal(detectAgent({}, { DSH_HOME: '/h' }), 'dsh');
+  assert.equal(detectAgent({ agent: 'dsh' }, {}), 'dsh');
+  assert.equal(detectAgent({}, { FLOORPLAN_AGENT: 'dsh' }), 'dsh');
+  assert.equal(cliLabel('dsh', '1.2.3'), 'DSH');
+  // a real Codex session wins over the DSH shell it may launch commands from
+  assert.equal(detectAgent({}, { CODEX_THREAD_ID: 'abc', DSH_HOME: '/h' }), 'codex');
+  // unattended still means "no agent", even inside DSH
+  assert.equal(detectAgent({}, { DSH_HOME: '/h', FLOORPLAN_UNATTENDED: '1' }), 'none');
 });
 
 test('--agent and FLOORPLAN_AGENT override the guess, and nonsense is ignored', () => {
