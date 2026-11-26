@@ -9,12 +9,13 @@ Contents: [Top level](#top-level) · [nodes](#nodes) · [Assignment rules](#how-
 | field | type | required | meaning |
 |---|---|---|---|
 | `$schema` | `"floorplan/architecture@1"` | no | marker |
-| `project` | object | yes | `name` (string, required), `summary` (1–3 sentences), `entrypoints` (file paths) |
+| `project` | object | yes | `name` (string, required), `summary` (1–3 sentences), `entrypoints` (file paths), `language` (`"en"` \| `"zh"`, default `"en"`) |
 | `nodes` | array | yes | subsystems and modules. See below |
 | `edges` | array | no | connections the scanner can't see |
 | `annotations` | array | no | notes pinned to specific files |
 | `flows` | array | no | guided walkthroughs through the board |
 | `tour` | array | no | the "Start here" tour shown on first open: 3–8 stops `{ "node": "<node id or file path>", "title": "…", "note": "…" }`, in plain language, in the order a newcomer should see them. The first flow is appended automatically |
+| `project.language` | `"en"` \| `"zh"` | no | the language of the map's own text: node labels and summaries, descriptions, flows, the title and the page's html lang. Default `"en"`. Set `"zh"` only when the user wants a Chinese map; then write everything above in Chinese |
 | `audience` | `"everyone"` \| `"developers"` | no | who names and descriptions are written for. Default `"everyone"`: plain language a non-technical owner understands (what it does for the business, in everyday words). `"developers"`: technical style for engineers |
 | `include` | string[] | no | file categories to map. Default `["code"]`. Others: `config`, `docs`. The scan and the build list what's left out, by category, on their `NOT MAPPED` line |
 | `ignore` | string[] | no | globs for files to leave off the board entirely (generated code, vendored libs, fixtures) |
