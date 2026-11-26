@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { makeProject, scanAndBuild, readGraph, cleanup } from './helpers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const scripts = path.join(here, '..', 'skills', 'floorplan', 'scripts');
@@ -142,4 +143,44 @@ test("Hono routers under arbitrary variable names are scanned, and mounts compos
   }
   // each module router keeps its own prefix: croquis's mount must not leak onto frentes routes
   assert.ok(!paths.some((p) => p.endsWith("croquis/lista")), `unexpected cross-router prefix, got: ${paths}`);
+});
+
+// A zh map localizes what a person reads in the Health panel: each finding's title and detail, and the
+// "what was checked" lines. An en map keeps exactly the strings it always had.
+const zhFiles = () => ({
+  'package.json': JSON.stringify({ name: 'sample', dependencies: { express: '^4.19.0' } }),
+  'index.js': "require('./app.js');\n",
+  'app.js': `const stripeKey = '${['sk_live_', '9fK2mQ7pR4tX8vN3bC6hJ1dW'].join('')}';\nmodule.exports = { stripeKey };\n`,
+  '.env': `DB_PASSWORD=${['Sup3r', 'S3cret', 'Passw0rd'].join('')}\n`,
+});
+const archWith = (language) => ({
+  project: { name: 'Sample', summary: 'A sample app.', ...(language ? { language } : {}) },
+  nodes: [{ id: 'app', label: 'App', kind: 'service', summary: 'The app.', paths: ['**'] }],
+});
+
+test('a Chinese map writes health findings and what was checked in Chinese, and English keeps its strings', () => {
+  const enRoot = makeProject(zhFiles(), { arch: archWith() });
+  const zhRoot = makeProject(zhFiles(), { arch: archWith('zh') });
+  try {
+    scanAndBuild(enRoot);
+    scanAndBuild(zhRoot);
+    const en = readGraph(enRoot).health;
+    const zh = readGraph(zhRoot).health;
+    assert.ok(en.issues.some((i) => i.kind === 'secret'), 'expected a secret finding');
+    assert.ok(en.issues.some((i) => i.kind === 'env-file'), 'expected an .env finding');
+    assert.equal(zh.issues.length, en.issues.length);
+    assert.match(en.issues.find((i) => i.kind === 'secret').title, /^A secret key is written into app\.js$/);
+    assert.match(en.issues.find((i) => i.kind === 'env-file').title, /private settings file/);
+    for (const issue of zh.issues) {
+      assert.match(issue.title, /[\u4e00-\u9fff]/, `${issue.kind} title should be Chinese: ${issue.title}`);
+      assert.match(issue.detail, /[\u4e00-\u9fff]/, `${issue.kind} detail should be Chinese: ${issue.detail}`);
+    }
+    const enChecks = en.checked.map((c) => c.check).join(',');
+    assert.equal(zh.checked.map((c) => c.check).join(','), enChecks, 'same checks, same order');
+    for (const c of zh.checked) {
+      assert.match(c.label, /[\u4e00-\u9fff]/, `label should be Chinese: ${c.label}`);
+      assert.match(c.text, /[\u4e00-\u9fff]/, `text should be Chinese: ${c.text}`);
+    }
+    assert.deepEqual(zh.issues.map((i) => i.severity), en.issues.map((i) => i.severity), 'severities stay the same');
+  } finally { cleanup(enRoot); cleanup(zhRoot); }
 });

@@ -1365,7 +1365,9 @@ function guardLabel(name, defs, lang) {
   return name;
 }
 
-export function buildHealth({ graph, scan, arch, root }) {
+export function buildHealth({ graph, scan, arch, root, language = 'en' }) {
+  // L(en, zh): the one place a template string picks the language the map is written in
+  const L = (en, zh) => (language === 'zh' ? zh : en);
   const issues = [];
   const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
   const fileByPath = new Map(graph.files.map((f) => [f.p, f]));
@@ -1433,8 +1435,8 @@ export function buildHealth({ graph, scan, arch, root }) {
     return {
       id: 'secret:' + (one || group.map((g) => g.path).join('|')),
       kind: 'secret', severity: sev,
-      title: n === 1 ? `A secret key is written into ${one ? one.split('/').pop() : `${group.length} more files`}` : `${n} passwords or keys are written into ${one ? one.split('/').pop() : `${group.length} more files`}`,
-      detail: `${one ? `${nameOf(one)} (${one})` : plural(group.length, 'file')} contains ${n === 1 ? kindText : `${n} secrets (${kindText})`}. Anyone who can see the code can use ${n === 1 ? 'it' : 'them'} to get into ${svcs.size ? [...svcs].slice(0, 4).join(', ') : 'the services they unlock'} as you${frontend ? ', and this code is sent to every visitor’s browser' : ''}. Treat ${n === 1 ? 'it' : 'them'} as leaked: move ${n === 1 ? 'it' : 'them'} out of the code and replace ${n === 1 ? 'it with a new one' : 'them with new ones'}.`,
+      title: L(n === 1 ? `A secret key is written into ${one ? one.split('/').pop() : `${group.length} more files`}` : `${n} passwords or keys are written into ${one ? one.split('/').pop() : `${group.length} more files`}`, n === 1 ? `${one ? one.split('/').pop() : `${group.length} 个文件`} 里写着一个密钥` : `${one ? one.split('/').pop() : `${group.length} 个文件`} 里写着 ${n} 个密码或密钥`),
+      detail: L(`${one ? `${nameOf(one)} (${one})` : plural(group.length, 'file')} contains ${n === 1 ? kindText : `${n} secrets (${kindText})`}. Anyone who can see the code can use ${n === 1 ? 'it' : 'them'} to get into ${svcs.size ? [...svcs].slice(0, 4).join(', ') : 'the services they unlock'} as you${frontend ? ', and this code is sent to every visitor’s browser' : ''}. Treat ${n === 1 ? 'it' : 'them'} as leaked: move ${n === 1 ? 'it' : 'them'} out of the code and replace ${n === 1 ? 'it with a new one' : 'them with new ones'}.`, `${one ? `${nameOf(one)}（${one}）` : `${group.length} 个文件`}里写着 ${n === 1 ? '一个密钥' : `${n} 个密钥`}。任何能看到代码的人都能拿${n === 1 ? '它' : '它们'}以你的身份进入${svcs.size ? [...svcs].slice(0, 4).join('、') : '这些服务'}${frontend ? '，而且这段代码会发到每个访客的浏览器里' : ''}。请当成已经泄露来处理：把${n === 1 ? '它' : '它们'}移出代码，并换成新的。`),
       items, notes, locations,
       fix: [
         `Security fix: hard-coded secrets. Do not print, echo or repeat any secret value in your replies, commits or logs.`,
@@ -1478,10 +1480,13 @@ export function buildHealth({ graph, scan, arch, root }) {
     const it = itemFor(f.path);
     issues.push({
       id: 'env-file:' + f.path, kind: 'env-file', severity: tracked ? 'high' : 'medium',
-      title: tracked ? 'Your private settings file is saved in git' : 'Your private settings file isn’t hidden from git',
-      detail: tracked
+      title: L(tracked ? 'Your private settings file is saved in git' : 'Your private settings file isn’t hidden from git', tracked ? '你的私密配置文件被提交进了 git' : '你的私密配置文件没有对 git 隐藏'),
+      detail: L(tracked
         ? `${f.path} holds ${plural(secretVars.length, 'password or key', 'passwords and keys')} and is committed, so everyone with access to the code (and its history) can read them. This file is meant to stay on your computer only.`
         : `${f.path} holds ${plural(secretVars.length, 'password or key', 'passwords and keys')} and isn’t listed in .gitignore, so the next commit will upload it with your code.`,
+        tracked
+          ? `${f.path} 里有 ${secretVars.length} 个密码或密钥，而且已经提交，所以所有能访问代码（连同提交历史）的人都能读到。这个文件本该只留在你自己的电脑上。`
+          : `${f.path} 里有 ${secretVars.length} 个密码或密钥，但没有写进 .gitignore，下一次提交就会把它和代码一起上传。`),
       items: it ? [it] : [], notes: it ? { [it]: `${f.path}: ${secretVars.slice(0, 6).map((v) => v.name).join(', ')}${secretVars.length > 6 ? '…' : ''}` } : {},
       locations: secretVars.map((v) => ({ file: f.path, line: v.line })),
       fix: [
@@ -1531,8 +1536,8 @@ export function buildHealth({ graph, scan, arch, root }) {
     const names = vars.map((v) => v.name);
     issues.push({
       id: 'public-env', kind: 'public-env-secret', severity: sev,
-      title: vars.length === 1 ? `${names[0]} is sent to every visitor’s browser` : `${vars.length} secret keys are sent to every visitor’s browser`,
-      detail: `Settings whose names start with NEXT_PUBLIC_, VITE_ and the like are copied into the code your site sends to every visitor, where anyone can read them in their browser’s developer tools. ${vars.length === 1 ? `${names[0]} looks like a secret key` : `${names.slice(0, 4).join(', ')}${vars.length > 4 ? '…' : ''} look like secret keys`}${svcs.length ? ` (for ${svcs.slice(0, 4).join(', ')})` : ''}, so anyone could use ${vars.length === 1 ? 'it' : 'them'} as you: run up your bill, send messages as you, or reach your data.${sev === 'medium' ? ' Right now only server code seems to read it, so it may not have reached a browser yet, but the name invites that.' : ''}`,
+      title: L(vars.length === 1 ? `${names[0]} is sent to every visitor’s browser` : `${vars.length} secret keys are sent to every visitor’s browser`, vars.length === 1 ? `${names[0]} 会被发到每个访客的浏览器` : `${vars.length} 个密钥会被发到每个访客的浏览器`),
+      detail: L(`Settings whose names start with NEXT_PUBLIC_, VITE_ and the like are copied into the code your site sends to every visitor, where anyone can read them in their browser’s developer tools. ${vars.length === 1 ? `${names[0]} looks like a secret key` : `${names.slice(0, 4).join(', ')}${vars.length > 4 ? '…' : ''} look like secret keys`}${svcs.length ? ` (for ${svcs.slice(0, 4).join(', ')})` : ''}, so anyone could use ${vars.length === 1 ? 'it' : 'them'} as you: run up your bill, send messages as you, or reach your data.${sev === 'medium' ? ' Right now only server code seems to read it, so it may not have reached a browser yet, but the name invites that.' : ''}`, `名字以 NEXT_PUBLIC_、VITE_ 之类开头的设置会被复制进网站发给每个访客的代码里，任何人打开浏览器的开发者工具都能读到。${vars.length === 1 ? `${names[0]} 看起来是密钥` : `${vars.slice(0, 4).join('、')}${vars.length > 4 ? '…' : ''} 看起来是密钥`}${svcs.length ? `（来自 ${svcs.slice(0, 4).join('、')}）` : ''}，所以别人可以拿${vars.length === 1 ? '它' : '它们'}冒充你：刷你的账单、以你的名义发消息，或者访问你的数据。${sev === 'medium' ? '目前似乎只有服务端代码在读它，可能还没进到浏览器，但这样的名字迟早会。' : ''}`),
       items, notes, locations,
       fix: [
         `Security fix: secret keys in public environment variables (the browser gets every variable with these prefixes). Do not print, echo or repeat any key value.`,
@@ -1583,8 +1588,8 @@ export function buildHealth({ graph, scan, arch, root }) {
         const list = open.map(([name]) => short(name));
         issues.push({
           id: 'rls:' + repo, kind: 'database-rules', severity: 'high',
-          title: open.length === 1 ? `Anyone can read and change your ${list[0]} table` : `Anyone can read and change ${open.length} of your database tables`,
-          detail: `Your app talks to Supabase with a public key that every visitor’s browser has. Row-level security is what stops one person from reading or changing someone else’s rows, and it’s off for ${open.length === 1 ? `the ${list[0]} table` : `${list.slice(0, 6).join(', ')}${list.length > 6 ? ` and ${list.length - 6} more` : ''}`}. Without it, anyone can use that key to read, change or delete every row${open.length === 1 ? '' : ' in them'}. If your app only reaches the database from its own server, the risk is lower, but switching it on is still the safe default.`,
+          title: L(open.length === 1 ? `Anyone can read and change your ${list[0]} table` : `Anyone can read and change ${open.length} of your database tables`, open.length === 1 ? `任何人都能读取和修改你的 ${list[0]} 表` : `你的数据库里有 ${open.length} 张表任何人都能读取和修改`),
+          detail: L(`Your app talks to Supabase with a public key that every visitor’s browser has. Row-level security is what stops one person from reading or changing someone else’s rows, and it’s off for ${open.length === 1 ? `the ${list[0]} table` : `${list.slice(0, 6).join(', ')}${list.length > 6 ? ` and ${list.length - 6} more` : ''}`}. Without it, anyone can use that key to read, change or delete every row${open.length === 1 ? '' : ' in them'}. If your app only reaches the database from its own server, the risk is lower, but switching it on is still the safe default.`, `你的应用用公开密钥（每个访客的浏览器里都有这个密钥）访问 Supabase。行级安全负责阻止一个人读取或修改别人的行，而它${open.length === 1 ? `对 ${list[0]} 表` : `对 ${list.slice(0, 6).join('、')}${list.length > 6 ? ` 等 ${list.length - 6} 张表` : ''}`}是关闭的。没有它，任何人都能拿这个密钥读取、修改或删除每一行${open.length === 1 ? '' : '里的数据'}。如果你的应用只在自己服务器上访问数据库，风险会低一些，但开启它仍然是更安全的默认做法。`),
           items, notes,
           locations: open.map(([, t]) => t.off || { file: t.file, line: t.line }),
           fix: [
@@ -1613,8 +1618,8 @@ export function buildHealth({ graph, scan, arch, root }) {
         const where = [...new Map(unsure.map(([, t]) => [`${t.dyn.file}:${t.dyn.line}`, t.dyn])).values()];
         issues.push({
           id: 'rls-unsure:' + repo, kind: 'database-rules', severity: 'medium',
-          title: unsure.length === 1 ? `Floorplan can’t tell whether your ${list[0]} table is protected` : `Floorplan can’t tell whether ${unsure.length} of your database tables are protected`,
-          detail: `A migration (${where[0].file.split('/').pop()}, line ${where[0].line}) switches row-level security ${unsure[0][1].dyn.on ? 'on' : 'off'} with SQL it puts together as it runs, so Floorplan can’t see which tables it covers. If ${unsure.length === 1 ? `the ${list[0]} table` : `any of ${list.slice(0, 6).join(', ')}${list.length > 6 ? ` or ${list.length - 6} more` : ''}`} ends up without it, anyone with your app’s public key could read or change every row there. Worth checking once in the Supabase dashboard, where a table without it is marked “RLS disabled”.`,
+          title: L(unsure.length === 1 ? `Floorplan can’t tell whether your ${list[0]} table is protected` : `Floorplan can’t tell whether ${unsure.length} of your database tables are protected`, unsure.length === 1 ? `Floorplan 无法判断你的 ${list[0]} 表是否受保护` : `Floorplan 无法判断你的数据库表里有 ${unsure.length} 张是否受保护`),
+          detail: L(`A migration (${where[0].file.split('/').pop()}, line ${where[0].line}) switches row-level security ${unsure[0][1].dyn.on ? 'on' : 'off'} with SQL it puts together as it runs, so Floorplan can’t see which tables it covers. If ${unsure.length === 1 ? `the ${list[0]} table` : `any of ${list.slice(0, 6).join(', ')}${list.length > 6 ? ` or ${list.length - 6} more` : ''}`} ends up without it, anyone with your app’s public key could read or change every row there. Worth checking once in the Supabase dashboard, where a table without it is marked “RLS disabled”.`, `有一条迁移（${where[0].file.split('/').pop()}，第 ${where[0].line} 行）用运行时拼出来的 SQL ${unsure[0][1].dyn.on ? '开启' : '关闭'}行级安全，所以 Floorplan 看不出它覆盖了哪些表。如果${unsure.length === 1 ? ` ${list[0]} 表` : ` ${list.slice(0, 6).join('、')}${list.length > 6 ? ` 等 ${list.length - 6} 张表` : ''}`}最终没有这层保护，任何拿到应用公开密钥的人都能读取或修改那里的每一行。值得去 Supabase 面板确认一次：没开行级安全的表会标注 “RLS disabled”。`),
           items, notes,
           locations: where.map((w) => ({ file: w.file, line: w.line })),
           fix: [
@@ -1635,6 +1640,7 @@ export function buildHealth({ graph, scan, arch, root }) {
       const loose = policies.filter((pol) => tables.get(pol.table)?.rls === true);
       if (loose.length) {
         const verb = (cmd) => ({ insert: 'add', update: 'change', delete: 'delete' }[cmd] || 'add, change and delete');
+        const verbZh = (cmd) => ({ insert: '向', update: '修改', delete: '删除' }[cmd] || '新增、修改或删除');
         const rowsOf = (cmd, t) => `${verb(cmd)} rows ${{ insert: 'to', delete: 'from' }[cmd] || 'in'} ${t}`;
         const items = [], notes = {};
         for (const pol of loose) {
@@ -1645,8 +1651,8 @@ export function buildHealth({ graph, scan, arch, root }) {
         }
         issues.push({
           id: 'open-policy:' + repo, kind: 'database-rules', severity: 'medium',
-          title: loose.length === 1 ? `A database rule lets anyone change your ${short(loose[0].table)} table` : `${loose.length} database rules let anyone change your data`,
-          detail: `${loose.length === 1 ? `The rule “${loose[0].policy}” lets anyone` : `These rules let anyone`}${loose.some((pol) => pol.signedOut) ? ', even people who aren’t signed in,' : ''} ${loose.length === 1 ? rowsOf(loose[0].cmd, short(loose[0].table)) : `add, change or delete rows in ${[...new Set(loose.map((pol) => short(pol.table)))].slice(0, 5).join(', ')}`}. If a table is a public form (like a waitlist or contact form), letting anyone add rows is fine; otherwise limit it to signed-in users and their own rows.`,
+          title: L(loose.length === 1 ? `A database rule lets anyone change your ${short(loose[0].table)} table` : `${loose.length} database rules let anyone change your data`, loose.length === 1 ? `有一条数据库规则让任何人都能修改你的 ${short(loose[0].table)} 表` : `${loose.length} 条数据库规则让任何人都能修改你的数据`),
+          detail: L(`${loose.length === 1 ? `The rule “${loose[0].policy}” lets anyone` : `These rules let anyone`}${loose.some((pol) => pol.signedOut) ? ', even people who aren’t signed in,' : ''} ${loose.length === 1 ? rowsOf(loose[0].cmd, short(loose[0].table)) : `add, change or delete rows in ${[...new Set(loose.map((pol) => short(pol.table)))].slice(0, 5).join(', ')}`}. If a table is a public form (like a waitlist or contact form), letting anyone add rows is fine; otherwise limit it to signed-in users and their own rows.`, `${loose.length === 1 ? `规则 “${loose[0].policy}” 让任何人都能` : '这些规则让任何人都能'}${loose.some((pol) => pol.signedOut) ? '（包括没登录的人）' : ''}${loose.length === 1 ? `${verbZh(loose[0].cmd)} ${short(loose[0].table)} 里的行` : `新增、修改或删除 ${[...new Set(loose.map((pol) => short(pol.table)))].slice(0, 5).join('、')} 里的行`}。如果这张表是公开表单（比如候补名单或联系表单），允许所有人新增行没问题；否则应限制为已登录用户只能操作自己的行。`),
           items, notes,
           locations: loose.map((pol) => ({ file: pol.file, line: pol.line })),
           fix: [
@@ -1663,6 +1669,7 @@ export function buildHealth({ graph, scan, arch, root }) {
   // ---------- Firebase security rules that let anyone in ----------
   const today = new Date();
   const longDate = (d) => d.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' });
+  const longDateZh = (d) => d.toLocaleDateString('zh-CN', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' });
   const firebaseFiles = []; // rules files read, for "What was checked"
   for (const f of scan.files) {
     const base = f.path.split('/').pop();
@@ -1689,23 +1696,26 @@ export function buildHealth({ graph, scan, arch, root }) {
     let title, detail, severity;
     if (until && writes.length) {
       severity = 'high';
-      title = `Your Firebase ${service} is open to anyone until ${longDate(until.until)}`;
-      detail = `${base} still has Firebase’s “test mode” rules: anyone can read and change ${files ? 'every file' : 'everything'} until ${longDate(until.until)}, without signing in or using your app. After that date every request is refused and the app stops working, so replace them with real rules rather than moving the date.`;
+      title = L(`Your Firebase ${service} is open to anyone until ${longDate(until.until)}`, `你的 Firebase ${service} 在 ${longDateZh(until.until)} 之前对任何人开放`);
+      detail = L(`${base} still has Firebase’s “test mode” rules: anyone can read and change ${files ? 'every file' : 'everything'} until ${longDate(until.until)}, without signing in or using your app. After that date every request is refused and the app stops working, so replace them with real rules rather than moving the date.`, `${base} 里还是 Firebase 的“测试模式”规则：在 ${longDateZh(until.until)} 之前，任何人都能读取和修改${files ? '每一个文件' : '所有内容'}，不需要登录，也不需要经过你的应用。过了这个日期，所有请求都会被拒绝，应用会停摆。请换成真正的规则，而不是把日期往后挪。`);
     } else if (writes.length) {
       severity = 'high';
-      title = files ? 'Anyone can upload, replace or delete your Firebase files' : `Anyone can change or delete your Firebase ${service} data`;
-      detail = `A rule in ${base} (line ${writes[0].line}, at ${writes[0].where}) lets anyone, signed in or not, ${files ? 'upload, replace or delete files' : 'add, change or delete data'}. Your app’s Firebase settings are in every visitor’s browser, so anyone can use them to reach your ${service} directly, without going through your app.`;
+      title = L(files ? 'Anyone can upload, replace or delete your Firebase files' : `Anyone can change or delete your Firebase ${service} data`, files ? '任何人都能上传、替换或删除你的 Firebase 文件' : `任何人都能修改或删除你的 Firebase ${service} 数据`);
+      detail = L(`A rule in ${base} (line ${writes[0].line}, at ${writes[0].where}) lets anyone, signed in or not, ${files ? 'upload, replace or delete files' : 'add, change or delete data'}. Your app’s Firebase settings are in every visitor’s browser, so anyone can use them to reach your ${service} directly, without going through your app.`, `${base} 里的一条规则（第 ${writes[0].line} 行，${writes[0].where}）让任何人（不管有没有登录）都能${files ? '上传、替换或删除文件' : '新增、修改或删除数据'}。应用的 Firebase 配置存在每个访客的浏览器里，所以别人可以绕过你的应用，直接用它们访问你的 ${service}。`);
     } else if (deepWrites.length || reads.length) {
       severity = 'medium';
-      title = reads.length && !deepWrites.length ? `Anyone can read everything in your Firebase ${service}` : `Anyone can change part of your Firebase ${service}`;
-      detail = [
+      title = L(reads.length && !deepWrites.length ? `Anyone can read everything in your Firebase ${service}` : `Anyone can change part of your Firebase ${service}`, reads.length && !deepWrites.length ? `任何人都能读取你 Firebase ${service} 里的所有内容` : `任何人都能修改你 Firebase ${service} 里的部分内容`);
+      detail = L([
         reads.length ? `A rule in ${base} (line ${reads[0].line}) lets anyone read every ${files ? 'file' : 'record'}, including data that may belong to your users. If everything there is meant to be public, that’s fine; otherwise it needs a sign-in check.` : '',
         deepWrites.length ? `A rule in ${base} (line ${deepWrites[0].line}) lets anyone ${deepWrites[0].createOnly ? 'add to' : 'change'} ${deepWrites[0].where} without signing in. If that’s a public form (like a waitlist or contact form), that can be fine; otherwise it needs a sign-in check.` : '',
-      ].filter(Boolean).join(' ');
+      ].filter(Boolean).join(' '), [
+        reads.length ? `${base} 里的一条规则（第 ${reads[0].line} 行）让任何人都能读取每一个${files ? '文件' : '记录'}，其中可能包含属于你用户的数据。如果那里的内容本来就该公开，那没问题；否则需要加登录检查。` : '',
+        deepWrites.length ? `${base} 里的一条规则（第 ${deepWrites[0].line} 行）让任何人都能${deepWrites[0].createOnly ? '向' : '修改'} ${deepWrites[0].where} 写入${deepWrites[0].createOnly ? '新记录' : '数据'}，不需要登录。如果这是个公开表单（比如候补名单或联系表单），那可以接受；否则需要加登录检查。` : '',
+      ].filter(Boolean).join(' '));
     } else {
       severity = 'medium';
-      title = `Your Firebase ${service} test-mode rules ran out on ${longDate(expired.until)}`;
-      detail = `${base} has Firebase’s “test mode” rules, which stopped allowing access on ${longDate(expired.until)}. Every read and write is now refused, so the parts of the app that use ${service} won’t work. Replace them with real rules instead of moving the date, which would open everything to anyone again.`;
+      title = L(`Your Firebase ${service} test-mode rules ran out on ${longDate(expired.until)}`, `你的 Firebase ${service} 测试模式规则已在 ${longDateZh(expired.until)} 失效`);
+      detail = L(`${base} has Firebase’s “test mode” rules, which stopped allowing access on ${longDate(expired.until)}. Every read and write is now refused, so the parts of the app that use ${service} won’t work. Replace them with real rules instead of moving the date, which would open everything to anyone again.`, `${base} 里是 Firebase 的“测试模式”规则，从 ${longDateZh(expired.until)} 起不再允许访问。现在所有读写都会被拒绝，应用里用到 ${service} 的部分都无法工作。请换成真正的规则，而不是把日期往后挪——那会重新对所有人开放。`);
     }
     const it = itemFor(f.path);
     issues.push({
@@ -1736,8 +1746,8 @@ export function buildHealth({ graph, scan, arch, root }) {
     const fixSteps = STRIPE_FIX[stripeStack(file)];
     issues.push({
       id: 'stripe-webhook:' + file, kind: 'stripe-webhook', severity: 'high',
-      title: `Anyone could fake a Stripe payment in ${nameOf(file)}`,
-      detail: `${file.split('/').pop()} acts on Stripe events (like “${x.events[0]}”) without checking Stripe’s signature, so anyone who finds the address can send a fake “payment succeeded” message and get orders, credits or a subscription for free. Stripe signs every real event; checking that signature takes a few lines.`,
+      title: L(`Anyone could fake a Stripe payment in ${nameOf(file)}`, `任何人都能在 ${nameOf(file)} 里伪造 Stripe 付款`),
+      detail: L(`${file.split('/').pop()} acts on Stripe events (like “${x.events[0]}”) without checking Stripe’s signature, so anyone who finds the address can send a fake “payment succeeded” message and get orders, credits or a subscription for free. Stripe signs every real event; checking that signature takes a few lines.`, `${file.split('/').pop()} 会处理 Stripe 事件（例如 “${x.events[0]}”），但没有校验 Stripe 的签名，所以任何找到这个地址的人都能发一条假的“付款成功”，免费拿到订单、额度或订阅。Stripe 会给每个真实事件签名，校验只要几行代码。`),
       items, notes: Object.fromEntries(items.map((id) => [id, id.startsWith('r:') ? 'Receives Stripe events without checking they’re real' : `line ${x.line}: handles ${x.events.join(', ')} without checking Stripe’s signature`])),
       locations: [{ file, line: x.line }],
       fix: [
@@ -1767,10 +1777,12 @@ export function buildHealth({ graph, scan, arch, root }) {
     }
     issues.push({
       id: 'cors', kind: 'cors', severity: cred.length ? 'medium' : 'low',
-      title: cred.length ? 'Any website could act as your signed-in users' : 'Any website can call your server from a visitor’s browser',
-      detail: cred.length
+      title: L(cred.length ? 'Any website could act as your signed-in users' : 'Any website can call your server from a visitor’s browser', cred.length ? '任何网站都能冒充你的已登录用户' : '任何网站都能借访客的浏览器调用你的服务器'),
+      detail: L(cred.length
         ? `${cred[0].file.split('/').pop()} lets any website call this server from a visitor’s browser and send along their login cookies. So a site a signed-in user happens to visit could quietly read their data or act as them. Allow only your own app’s address instead.`
-        : `${filesC.length === 1 ? filesC[0].split('/').pop() : `${filesC.length} files`} tell browsers that any website may call this server. That’s fine for a public API that doesn’t use login cookies (for example one that checks a token in the Authorization header); otherwise, allow only your own app’s address.`,
+        : `${filesC.length === 1 ? filesC[0].split('/').pop() : `${filesC.length} files`} tell browsers that any website may call this server. That’s fine for a public API that doesn’t use login cookies (for example one that checks a token in the Authorization header); otherwise, allow only your own app’s address.`, cred.length
+        ? `${cred[0].file.split('/').pop()} 允许任何网站借访客的浏览器调用这台服务器，并带上他们的登录 cookie。于是已登录用户随便访问的某个网站，就能悄悄读取他的数据或以他的身份操作。请改成只允许你自己的应用地址。`
+        : `${filesC.length === 1 ? filesC[0].split('/').pop() : `${filesC.length} 个文件`}告诉浏览器：任何网站都可以调用这台服务器。如果这是个不使用登录 cookie 的公开 API（比如靠 Authorization 头里的 token 校验），那没问题；否则请只允许你自己的应用地址。`),
       items, notes,
       locations: cors.map((c) => ({ file: c.file, line: c.line })),
       fix: [
@@ -2038,8 +2050,8 @@ export function buildHealth({ graph, scan, arch, root }) {
       const list = pr.misplaced;
       issues.push({
         id: 'misplaced-guard:' + repo, kind: 'unprotected-endpoint', severity: 'high',
-        title: 'A login check is in the wrong place, so it does nothing',
-        detail: `On ${plural(list.length, 'endpoint')} the login check (@${list[0].fnd.misplaced}) is written above the route line instead of below it. Flask only sees what's below, so ${list.length === 1 ? 'it is' : 'they are'} open to anyone even though ${list.length === 1 ? 'it looks' : 'they look'} protected.`,
+        title: L('A login check is in the wrong place, so it does nothing', '登录检查放错了位置，所以根本没起作用'),
+        detail: L(`On ${plural(list.length, 'endpoint')} the login check (@${list[0].fnd.misplaced}) is written above the route line instead of below it. Flask only sees what's below, so ${list.length === 1 ? 'it is' : 'they are'} open to anyone even though ${list.length === 1 ? 'it looks' : 'they look'} protected.`, `有 ${list.length} 个端点的登录检查（@${list[0].fnd.misplaced}）写在了路由行上面，而不是下面。Flask 只看下面的装饰器，所以${list.length === 1 ? '它' : '它们'}虽然看起来受保护，实际对任何人开放。`),
         items: list.slice(0, 24).map((e) => 'r:' + e.i),
         notes: Object.fromEntries(list.slice(0, 24).map((e) => ['r:' + e.i, `@${e.fnd.misplaced} sits above the route line, so it is skipped`])),
         locations: list.map((e) => ({ file: e.r.f, line: e.r.l })),
@@ -2052,8 +2064,8 @@ export function buildHealth({ graph, scan, arch, root }) {
       const list = pr.open.sort((a, b) => b.write - a.write);
       issues.push({
         id: 'no-auth:' + repo, kind: 'unprotected-endpoint', severity: 'medium',
-        title: `None of ${repoName ? `${repoName}’s` : 'your'} endpoints check who is calling`,
-        detail: `${plural(list.length, 'endpoint')} answer anyone who knows the address, with no login check in the code. That's fine only if this server is private (for example behind a company network or a gateway that checks logins); otherwise anyone could read or change its data.`,
+        title: L(`None of ${repoName ? `${repoName}’s` : 'your'} endpoints check who is calling`, repoName ? `${repoName} 的所有端点都不检查调用者是谁` : '你的所有端点都不检查调用者是谁'),
+        detail: L(`${plural(list.length, 'endpoint')} answer anyone who knows the address, with no login check in the code. That's fine only if this server is private (for example behind a company network or a gateway that checks logins); otherwise anyone could read or change its data.`, `${list.length} 个端点会响应任何知道地址的人，代码里没有任何登录检查。只有当这台服务器是私有的（比如在公司内网，或由网关校验登录）才没问题；否则任何人都能读取或修改它的数据。`),
         items: list.slice(0, 24).map((e) => 'r:' + e.i),
         notes: Object.fromEntries(list.slice(0, 24).map((e) => ['r:' + e.i, e.write ? 'Changes data, no login check' : 'No login check'])),
         locations: list.map((e) => ({ file: e.r.f, line: e.r.l })),
@@ -2075,15 +2087,22 @@ export function buildHealth({ graph, scan, arch, root }) {
       const parts = [];
       if (writes.length) parts.push(sv(writes.length, 'endpoint that changes data (create, update or delete)', 'endpoints that change data (create, update or delete)'));
       if (reads.length) parts.push(sv(reads.length, 'endpoint that returns data', 'endpoints that return data'));
+      const partsZh = [];
+      if (writes.length) partsZh.push(`${writes.length} 个会修改数据（新增、更新或删除）的端点`);
+      if (reads.length) partsZh.push(`${reads.length} 个会返回数据的端点`);
       const nOpen = writes.length + reads.length;
       const hookText = hooks.length ? `${sv(hooks.length, 'webhook (an automatic message from another service) is', 'webhooks (automatic messages from another service) are')} accepted without checking that ${hooks.length === 1 ? 'it really comes' : 'they really come'} from that service, so anyone could send fake ones. Some providers can't sign their messages; if so, that's expected.` : '';
+      const hookTextZh = hooks.length ? `它还会接收 ${hooks.length} 个回调（来自其他服务的自动消息），但不检查是不是真的来自那个服务，所以任何人都能发假的。有些服务商没法给消息签名；如果是这样，那属于正常。` : '';
       issues.push({
         id: 'open-endpoints:' + file, kind: 'unprotected-endpoint', severity: sev,
-        title: writes.length ? `Anyone could change data through ${nameOf(file)}` : hooks.length ? `Anyone could send fake events to ${nameOf(file)}` : `Anyone could read data from ${nameOf(file)}`,
-        detail: [
+        title: L(writes.length ? `Anyone could change data through ${nameOf(file)}` : hooks.length ? `Anyone could send fake events to ${nameOf(file)}` : `Anyone could read data from ${nameOf(file)}`, writes.length ? `任何人都能通过 ${nameOf(file)} 修改数据` : hooks.length ? `任何人都能向 ${nameOf(file)} 发送假事件` : `任何人都能从 ${nameOf(file)} 读取数据`),
+        detail: L([
           parts.length ? `${file.split('/').pop()} has ${parts.join(' and ')} with no login check, so anyone who finds the address can use ${nOpen === 1 ? 'it' : 'them'}${fileGuarded > 0 ? ` (${sv(fileGuarded, 'other endpoint', 'other endpoints')} in the same file ${fileGuarded === 1 ? 'is' : 'are'} protected)` : ''}. If ${nOpen === 1 ? 'it is' : 'some are'} meant to be public, that's fine; otherwise ${nOpen === 1 ? 'it needs' : 'they need'} a login check.` : '',
           parts.length && hooks.length ? `It also accepts ${sv(hooks.length, 'webhook', 'webhooks')} without checking who sent ${hooks.length === 1 ? 'it' : 'them'}.` : hookText,
-        ].filter(Boolean).join(' '),
+        ].filter(Boolean).join(' '), [
+          partsZh.length ? `${file.split('/').pop()} 里有${partsZh.join('和')}，没有登录检查，所以任何找到地址的人都能使用${nOpen === 1 ? '它' : '它们'}${fileGuarded > 0 ? `（同一文件里另外 ${fileGuarded} 个端点受保护）` : ''}。如果${nOpen === 1 ? '它本来就该公开' : '其中一些本来就该公开'}，那没问题；否则${nOpen === 1 ? '它需要' : '它们需要'}加登录检查。` : '',
+          partsZh.length && hooks.length ? `它还会接收 ${hooks.length} 个回调，但不检查是谁发的。` : hookTextZh,
+        ].filter(Boolean).join(' ')),
         items: list.slice(0, 24).map((e) => 'r:' + e.i),
         notes: Object.fromEntries(list.slice(0, 24).map((e) => ['r:' + e.i, e.webhook ? 'Webhook with no visible signature check' : e.write ? 'Changes data, no login check' : 'Returns data, no login check'])),
         locations: list.map((e) => ({ file: e.r.f, line: e.r.l })),
@@ -2158,8 +2177,8 @@ export function buildHealth({ graph, scan, arch, root }) {
       const lines = list.reduce((s, f) => s + f.loc, 0);
       issues.push({
         id: 'unused:' + (nid || 'other'), kind: 'unused-file', severity: 'low',
-        title: list.length === 1 ? `A file in ${where} looks unused` : `${list.length} files in ${where} look unused`,
-        detail: `Nothing in the app imports or calls ${list.length === 1 ? 'this file' : 'these files'} (${lines.toLocaleString('en-US')} lines). Leftover code confuses AI assistants, which may edit or copy the wrong version. Double-check before deleting: some files are loaded in ways the map can't see.`,
+        title: L(list.length === 1 ? `A file in ${where} looks unused` : `${list.length} files in ${where} look unused`, list.length === 1 ? `${where} 里有一个文件看起来没被用到` : `${where} 里有 ${list.length} 个文件看起来没被用到`),
+        detail: L(`Nothing in the app imports or calls ${list.length === 1 ? 'this file' : 'these files'} (${lines.toLocaleString('en-US')} lines). Leftover code confuses AI assistants, which may edit or copy the wrong version. Double-check before deleting: some files are loaded in ways the map can't see.`, `应用里没有任何地方导入或调用${list.length === 1 ? '这个文件' : '这些文件'}（共 ${lines.toLocaleString('en-US')} 行）。残留代码会误导 AI 助手，可能改错或复制错版本。删除前请再确认：有些文件的加载方式地图看不到。`),
         items: list.slice(0, 24).map((f) => 'f:' + f.p),
         notes: Object.fromEntries(list.slice(0, 24).map((f) => ['f:' + f.p, `Nothing uses this file (${f.loc.toLocaleString('en-US')} lines)`])),
         locations: list.map((f) => ({ file: f.p, line: 1 })),
@@ -2174,8 +2193,8 @@ export function buildHealth({ graph, scan, arch, root }) {
     const huge = big.filter((f) => f.loc >= 2000);
     issues.push({
       id: 'large-files', kind: 'large-file', severity: huge.length ? 'medium' : 'low',
-      title: big.length === 1 ? 'One file is very large' : `${big.length} files are very large`,
-      detail: `${big.length === 1 ? 'This file has' : 'These files each have'} over 1,000 lines${huge.length ? ` (the biggest has ${big[0].loc.toLocaleString('en-US')})` : ''}. AI assistants read and edit big files less reliably: they lose track of what's where and can break one part while fixing another. Splitting them into smaller files by job makes future changes safer.`,
+      title: L(big.length === 1 ? 'One file is very large' : `${big.length} files are very large`, big.length === 1 ? '有一个文件非常大' : `${big.length} 个文件非常大`),
+      detail: L(`${big.length === 1 ? 'This file has' : 'These files each have'} over 1,000 lines${huge.length ? ` (the biggest has ${big[0].loc.toLocaleString('en-US')})` : ''}. AI assistants read and edit big files less reliably: they lose track of what's where and can break one part while fixing another. Splitting them into smaller files by job makes future changes safer.`, `${big.length === 1 ? '这个文件' : '这些文件每个'}都超过 1,000 行${huge.length ? `（最大的有 ${big[0].loc.toLocaleString('en-US')} 行）` : ''}。AI 助手读写大文件时更容易出错：记不住哪部分在哪，修一处可能弄坏另一处。按职责拆成小文件，后面的改动会更安全。`),
       items: big.slice(0, 24).map((f) => 'f:' + f.p),
       notes: Object.fromEntries(big.slice(0, 24).map((f) => ['f:' + f.p, `${f.loc.toLocaleString('en-US')} lines${f.tooLarge ? ': too big for Floorplan to read, so what it connects to and any secrets in it weren’t checked' : ''}`])),
       locations: big.map((f) => ({ file: f.p, line: 1 })),
@@ -2190,8 +2209,8 @@ export function buildHealth({ graph, scan, arch, root }) {
     const filesL = [...new Set(local.map((x) => x.file))];
     issues.push({
       id: 'localhost-url', kind: 'hardcoded-url', severity: 'low',
-      title: 'The app points at your own computer’s address',
-      detail: `${filesL.length === 1 ? 'A frontend file' : `${filesL.length} frontend files`} call${filesL.length === 1 ? 's' : ''} a fixed “localhost” address. That only works on your machine; once the app is online those calls will fail for everyone else.`,
+      title: L('The app points at your own computer’s address', '应用指向了你本机的地址'),
+      detail: L(`${filesL.length === 1 ? 'A frontend file' : `${filesL.length} frontend files`} call${filesL.length === 1 ? 's' : ''} a fixed “localhost” address. That only works on your machine; once the app is online those calls will fail for everyone else.`, `${filesL.length === 1 ? '一个前端文件' : `${filesL.length} 个前端文件`}调用了写死的 “localhost” 地址。这只在你自己的电脑上有效；应用上线后，其他人调用都会失败。`),
       items: filesL.slice(0, 24).map((p) => 'f:' + p),
       notes: Object.fromEntries(filesL.slice(0, 24).map((p) => ['f:' + p, `localhost address on line ${local.filter((x) => x.file === p).map((x) => x.line).join(', ')}`])),
       locations: local,
@@ -2205,16 +2224,24 @@ export function buildHealth({ graph, scan, arch, root }) {
   const summary = { high: 0, medium: 0, low: 0 };
   for (const i of kept) summary[i.severity]++;
   // appWide: [{ repo?, name, file, line, endpoints }], the app-wide checks some endpoints count as protected by alone
-  return { summary, issues: kept, ...(appWide.size ? { appWide: [...appWide.values()] } : {}), checked: whatWasChecked({ graph, scan, perRepo, live, usesSupabase, supabaseTables, firebaseFiles, findings }) };
+  return { summary, issues: kept, ...(appWide.size ? { appWide: [...appWide.values()] } : {}), checked: whatWasChecked({ graph, scan, perRepo, live, usesSupabase, supabaseTables, firebaseFiles, findings, language }) };
 }
 
 // ---------- what was checked ----------
 // A clean Health panel means something only if each check had something to look at, so every check says what it
 // read, or that it found nothing to read. `loud` marks the gaps that matter: the code looks like it runs a server
 // (or uses Supabase) but the scan found nothing for the check to look at.
-function whatWasChecked({ graph, scan, perRepo, live, usesSupabase, supabaseTables, firebaseFiles, findings }) {
+function whatWasChecked({ graph, scan, perRepo, live, usesSupabase, supabaseTables, firebaseFiles, findings, language = 'en' }) {
+  const L = (en, zh) => (language === 'zh' ? zh : en);
+  const LABELS = {
+    endpoints: { en: 'Endpoint sign-in', zh: '接口登录检查' },
+    supabase: { en: 'Supabase table rules', zh: 'Supabase 表规则' },
+    firebase: { en: 'Firebase rules', zh: 'Firebase 规则' },
+    stripe: { en: 'Stripe webhooks', zh: 'Stripe 回调' },
+    secrets: { en: 'Secrets in code', zh: '代码里的密钥' },
+  };
   const out = [];
-  const add = (check, label, checked, text, loud) => out.push({ check, label, checked, text, ...(loud ? { loud: true } : {}) });
+  const add = (check, label, checked, text, loud) => out.push({ check, label: L(label.en, label.zh), checked, text, ...(loud ? { loud: true } : {}) });
 
   const found = graph.routes.filter((r) => !TEST_FILE.test(r.f)).length;
   const checkedRoutes = [...perRepo.values()].reduce((s, pr) => s + pr.total, 0);
@@ -2225,30 +2252,32 @@ function whatWasChecked({ graph, scan, perRepo, live, usesSupabase, supabaseTabl
     if (sv) servers.push({ file: f.path, what: `it ${sv.how || 'calls'} ${sv.what}` });
     else if (/(^|\/)supabase\/functions\/[^/]+\/index\.[jt]s$/.test(f.path)) servers.push({ file: f.path, what: 'it’s a Supabase Edge Function' });
   }
-  if (checkedRoutes) add('endpoints', 'Endpoint sign-in', true, found > checkedRoutes
+  if (checkedRoutes) add('endpoints', LABELS.endpoints, true, L(found > checkedRoutes
     ? `checked ${checkedRoutes} of the ${found} endpoints found (the others are set up in a way Floorplan can’t check yet, or belong to scripts and tests)`
-    : `checked ${plural(checkedRoutes, 'endpoint')}`);
-  else if (found) add('endpoints', 'Endpoint sign-in', false, `not checked: ${plural(found, 'endpoint')} found, but set up in a way Floorplan can’t check for a login yet`);
-  else if (servers.length) add('endpoints', 'Endpoint sign-in', false, `not checked: no endpoints found, but ${servers[0].file} looks like it runs a server (${servers[0].what})${servers.length > 1 ? `, and so ${servers.length === 2 ? 'does 1 other file' : `do ${servers.length - 1} other files`}` : ''}. Its endpoints may be set up in a way Floorplan doesn’t recognise yet, so nothing checked whether they need a login.`, true);
-  else add('endpoints', 'Endpoint sign-in', false, 'not checked: no endpoints found. If your app has a server, it may use a setup Floorplan doesn’t recognise yet.');
+    : `checked ${plural(checkedRoutes, 'endpoint')}`, found > checkedRoutes
+    ? `检查了 ${found} 个接口中的 ${checkedRoutes} 个（其余的写法 Floorplan 还检查不了，或者属于脚本和测试）`
+    : `检查了 ${checkedRoutes} 个接口`));
+  else if (found) add('endpoints', LABELS.endpoints, false, L(`not checked: ${plural(found, 'endpoint')} found, but set up in a way Floorplan can’t check for a login yet`, `没有检查：找到 ${found} 个接口，但写法让 Floorplan 还判断不了是否需要登录`));
+  else if (servers.length) add('endpoints', LABELS.endpoints, false, L(`not checked: no endpoints found, but ${servers[0].file} looks like it runs a server (${servers[0].what})${servers.length > 1 ? `, and so ${servers.length === 2 ? 'does 1 other file' : `do ${servers.length - 1} other files`}` : ''}. Its endpoints may be set up in a way Floorplan doesn’t recognise yet, so nothing checked whether they need a login.`, `没有检查：没找到接口，但 ${servers[0].file} 看起来会跑服务器（${servers[0].what}）${servers.length > 1 ? `，另外还有 ${servers.length - 1} 个文件也是` : ''}。它的接口可能用了 Floorplan 还不认识的写法，所以没有检查是否需要登录。`), true);
+  else add('endpoints', LABELS.endpoints, false, L('not checked: no endpoints found. If your app has a server, it may use a setup Floorplan doesn’t recognise yet.', '没有检查：没找到接口。如果你的应用有服务器，可能用了 Floorplan 还不认识的写法。'));
 
-  if (usesSupabase && supabaseTables) add('supabase', 'Supabase table rules', true, `checked ${plural(supabaseTables, 'table')} in the migrations`);
-  else if (usesSupabase) add('supabase', 'Supabase table rules', false, 'not checked: the app uses Supabase, but no migrations that create tables were found. Tables made in the Supabase dashboard can’t be checked from the code.', true);
-  else add('supabase', 'Supabase table rules', false, 'no Supabase found');
+  if (usesSupabase && supabaseTables) add('supabase', LABELS.supabase, true, L(`checked ${plural(supabaseTables, 'table')} in the migrations`, `检查了迁移记录里的 ${supabaseTables.length} 张表`));
+  else if (usesSupabase) add('supabase', LABELS.supabase, false, L('not checked: the app uses Supabase, but no migrations that create tables were found. Tables made in the Supabase dashboard can’t be checked from the code.', '没有检查：应用用了 Supabase，但没找到建表的迁移。在 Supabase 面板里建的表，从代码里检查不了。'), true);
+  else add('supabase', LABELS.supabase, false, L('no Supabase found', '没有发现 Supabase'));
 
   const firebaseJson = scan.files.some((f) => /(^|\/)firebase\.json$/.test(f.path));
-  if (firebaseFiles.length) add('firebase', 'Firebase rules', true, `checked ${plural(firebaseFiles.length, 'rules file')}`);
-  else add('firebase', 'Firebase rules', false, firebaseJson ? 'not checked: the project uses Firebase, but no rules files were found. Rules set in the Firebase console can’t be checked from the code.' : 'no rules files found');
+  if (firebaseFiles.length) add('firebase', LABELS.firebase, true, L(`checked ${plural(firebaseFiles.length, 'rules file')}`, `检查了 ${firebaseFiles.length} 个规则文件`));
+  else add('firebase', LABELS.firebase, false, L(firebaseJson ? 'not checked: the project uses Firebase, but no rules files were found. Rules set in the Firebase console can’t be checked from the code.' : 'no rules files found', firebaseJson ? '没有检查：项目用了 Firebase，但没找到规则文件。在 Firebase 控制台里设的规则，从代码里检查不了。' : '没有找到规则文件'));
 
   const stripe = scan.files.filter((f) => live(f.path) && findings(f.path).some((x) => x.k === 'stripe-unsigned' || x.k === 'stripe-signed')).length;
   // Stripe.net is `using Stripe;`, listed as the NuGet package Stripe
   const usesStripe = (scan.externals || []).some((e) => e.name === 'stripe' || /^@stripe\//.test(e.name || '') || (e.eco === 'nuget' && e.name === 'Stripe'));
-  if (stripe) add('stripe', 'Stripe webhooks', true, `checked ${plural(stripe, 'file')} that receive${stripe === 1 ? 's' : ''} Stripe events`);
-  else add('stripe', 'Stripe webhooks', false, usesStripe ? 'the app uses Stripe, but no code that receives its events was found' : 'no Stripe code found');
+  if (stripe) add('stripe', LABELS.stripe, true, L(`checked ${plural(stripe, 'file')} that receive${stripe === 1 ? 's' : ''} Stripe events`, `检查了 ${stripe} 个接收 Stripe 事件的文件`));
+  else add('stripe', LABELS.stripe, false, L(usesStripe ? 'the app uses Stripe, but no code that receives its events was found' : 'no Stripe code found', usesStripe ? '应用用了 Stripe，但没找到接收它事件的代码' : '没有发现 Stripe 代码'));
 
   const readable = scan.files.filter((f) => ['code', 'config', 'docs'].includes(f.category));
   const big = readable.filter((f) => f.tooLarge).length;
-  add('secrets', 'Secrets in code', readable.length > big, `read ${plural(readable.length - big, 'file')}${big ? `; ${plural(big, 'file')} too big to read ${big === 1 ? 'wasn’t' : 'weren’t'} checked` : ''}`);
+  add('secrets', LABELS.secrets, readable.length > big, L(`read ${plural(readable.length - big, 'file')}${big ? `; ${plural(big, 'file')} too big to read ${big === 1 ? 'wasn’t' : 'weren’t'} checked` : ''}`, `读了 ${readable.length - big} 个文件${big ? `；${big} 个文件太大，没有检查` : ''}`));
   return out;
 }
 
