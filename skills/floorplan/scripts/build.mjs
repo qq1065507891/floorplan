@@ -623,6 +623,9 @@ const trackedWarning = keepOutOfGit(outDir);
 fs.writeFileSync(path.join(outDir, 'graph.json'), JSON.stringify(graph, null, 0));
 
 const template = fs.readFileSync(path.join(SKILL_DIR, 'assets', 'viewer.html'), 'utf8');
+// A Chinese map carries its chrome dictionary (assets/i18n/zh.json) inside the page; an English one carries null
+// and the viewer falls back to the English text it was written with.
+const i18n = language === 'zh' ? readJsonFile(path.join(SKILL_DIR, 'assets', 'i18n', 'zh.json')) : null;
 // The layout engine (elkjs 0.9.3) and fonts (Inter, JetBrains Mono) are bundled in assets/vendor/ and
 // inlined, so the map makes no outside requests and works offline.
 const vendor = path.join(SKILL_DIR, 'assets', 'vendor');
@@ -640,6 +643,7 @@ const page = (g) => template
   .replace('/*__GRAPH_QUERY__*/', () => scriptCode(graphQuery))
   .replace('<!--__ELK_SCRIPT__-->', () => elkTag)
   .replace('/*__FONTS__*/', () => fontCss)
+  .replace('/*__I18N__*/', () => `window.FLOORPLAN_I18N = ${i18n ? scriptJson(i18n) : 'null'};`)
   .replace(/__FLOORPLAN_LANG__/g, () => language)
   .replace(/__FLOORPLAN_TITLE__/g, () => escapeHtml(language === 'zh' ? `${arch.project.name} 地图` : `${arch.project.name} map`))
   .replace(/__FLOORPLAN_LOGO__/g, () => dataUri('logo.png'))
