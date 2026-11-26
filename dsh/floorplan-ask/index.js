@@ -11,7 +11,8 @@ import { PREFIX, createHandler, routeOf } from './lib/ask.mjs';
 import { endpointFile, publishEndpoint } from './lib/endpoint.mjs';
 
 export const inject = ['llm', 'webServer'];
-export const VERSION = '1.0.0';
+// One source of truth for the version: the manifest the plugin manager installs.
+export const VERSION = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 
 function logTo(file) {
   return (...parts) => {
