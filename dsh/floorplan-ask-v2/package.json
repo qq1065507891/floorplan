@@ -1,0 +1,23 @@
+{
+  "name": "@local/floorplan-ask-v2",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Spike v2: answers the Floorplan map questions with the current DSH model.",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Floorplan Ask",
+    "description": "Answers the Floorplan map's questions with this DSH session's current model, over a loopback-only route."
+  }
+}
