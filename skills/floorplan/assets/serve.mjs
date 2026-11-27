@@ -239,7 +239,7 @@ else if (cli) { try { version = execFileSync(cli.cmd, [...cli.args, '--version']
 // The page, the graph, and the instructions and answer schema (from query.mjs's inlined graph-query
 // code). Loaded at start and again whenever the map is rebuilt.
 const inject = `<script>window.FLOORPLAN_SERVER=${scriptJson({ token, cli: !!cli, engine, want, version, model: model || null, change: canChange, editor })};</script>`;
-let page, G, core, MODES;
+let page, G, core, MODES, DSH;
 function load() {
   const html = fs.readFileSync(path.join(here, 'index.html'), 'utf8');
   const g = readJson(path.join(here, 'graph.json'));
@@ -255,6 +255,12 @@ function load() {
     ask: { instructions: core.floorplanAskInstructions(G, 'cli'), schema: core.FLOORPLAN_ANSWER_SCHEMA, file: path.join(here, '.cache', 'answer-schema.json') },
     flow: { instructions: core.floorplanFlowInstructions(G, 'cli'), schema: core.FLOORPLAN_FLOW_SCHEMA, file: path.join(here, '.cache', 'flow-schema.json') },
     ...(G.meta?.blueprint && canChange ? { change: { instructions: core.floorplanChangeInstructions(G), schema: core.FLOORPLAN_CHANGE_SCHEMA, file: path.join(here, '.cache', 'change-schema.json') } } : {}),
+  };
+  // A DSH answer is one model call with no tools: its instructions must not offer the shell the CLI engines have.
+  DSH = {
+    ask: core.floorplanAskInstructions(G, 'dsh'),
+    flow: core.floorplanFlowInstructions(G, 'dsh'),
+    change: MODES.change ? core.floorplanChangeInstructions(G) : null,
   };
   if (ENGINES[engine]?.schemaFile) {
     fs.mkdirSync(path.join(here, '.cache'), { recursive: true });
@@ -375,6 +381,10 @@ function parseAnswer(ev) {
   return { title: 'Answer', answer: t, items: [] };
 }
 /** Did this text already hold a JSON object (fenced or bare)? */
+/** A model without tools sometimes prints the tool call it wanted to make; that is not an answer. */
+function looksLikeToolCall(text) {
+  return /<｜|<\|[a-z_]+[｜|>]|\bDSML\b|tool_calls?_begin/.test(String(text || ''));
+}
 function isStructured(text) {
   const t = String(text || '');
   const fence = /```(?:json)?\s*([\s\S]*?)```/.exec(t);
@@ -492,7 +502,7 @@ function runDshAgent(res, send, body) {
   });
   const asked = (async () => {
     const question = String(body.question || '').slice(0, 4000);
-    const system = `${mode.instructions}\n\n${mapContext()}\n\nReturn only one JSON object matching this schema: ${JSON.stringify(mode.schema)}`;
+    const system = `${DSH[body.mode] || DSH.ask}\n\n${mapContext()}\n\nYou have no tools in this session. Never call tools, never print tool-call markup, and never quote shell commands: use only the map summary above.\n\nReturn only one JSON object matching this schema: ${JSON.stringify(mode.schema)}`;
     const post = async (ask) => {
       const r = await fetch(`${cli.endpoint.url}/ask`, {
         method: 'POST',
@@ -506,8 +516,12 @@ function runDshAgent(res, send, body) {
       return String(data.answer ?? '');
     };
     const answer = await post(question);
-    // One retry when the model answered in prose: the plugin takes no tools, so asking again is cheap.
-    const again = isStructured(answer) ? null : await post(`${question}\n\nReply with only one JSON object, no other text.`);
+    // One retry when the model answered in prose or made a tool call (it has no tools here), then a clear failure.
+    const retry = !isStructured(answer) || looksLikeToolCall(answer);
+    const again = retry ? await post(`${question}\n\nYou have no tools in this session. Reply with only one JSON object, no other text, and no tool calls.`) : null;
+    if (again !== null && looksLikeToolCall(again)) {
+      throw new Error('the model tried to call a tool, and this map cannot run tools');
+    }
     return parseAnswer({ result: again ?? answer });
   })().finally(() => clearTimeout(timer));
   asked.catch(() => {}); // the request raced below may lose; its failure is the answer's only if it wins

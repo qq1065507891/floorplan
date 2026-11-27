@@ -64,13 +64,55 @@ async function serve(env) {
   return { base, token: page.token, page, health };
 }
 
-async function ask(s, question) {
+async function ask(s, question, mode) {
   const r = await fetch(s.base + '/api/ask', {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-floorplan-token': s.token }, body: JSON.stringify({ question }),
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-floorplan-token': s.token }, body: JSON.stringify({ question, ...(mode ? { mode } : {}) }),
   });
   return (await r.text()).split('\n\n').filter(Boolean).map((b) => ({ event: /^event: (\w+)/.exec(b)[1], data: JSON.parse(/^data: (.*)$/m.exec(b)[1]) }));
 }
 const pick = (events, name) => events.filter((e) => e.event === name).map((e) => e.data);
+
+// A model that has no tools sometimes answers with the tool call it wanted to make. The DSH path must
+// never show that markup in the answer: it asks again, and if the model keeps trying it says so plainly.
+const TOOL_CALL = '<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="bash">\n<｜｜DSML｜｜ parameter name="command" string="true">node floorplan/query.mjs find "redis"</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>';
+const noCli = () => ({ FLOORPLAN_ENGINE: 'dsh', FLOORPLAN_CLAUDE: path.join(REPO, 'tests', 'fixtures', 'missing-claude'), FLOORPLAN_CODEX: path.join(REPO, 'tests', 'fixtures', 'missing-codex') });
+
+test('a tool call from the model is retried, and only the JSON answer is shown', async () => {
+  const dsh = await fakeDsh([TOOL_CALL, JSON.stringify({ title: 'No Redis', answer: 'Nothing here uses Redis.', items: [] })]);
+  const s = await serve({ ...noCli(), FLOORPLAN_DSH_ENDPOINT: writeEndpoint(dsh.url) });
+  const events = await ask(s, 'Does this app use Redis?');
+  const answers = pick(events, 'answer');
+  assert.equal(answers.length, 1);
+  assert.equal(answers[0].title, 'No Redis');
+  assert.ok(!JSON.stringify(answers).includes('｜'), 'tool markup must never reach the answer');
+  const posts = dsh.calls.filter((c) => c.body);
+  assert.equal(posts.length, 2, 'asks once more after the tool call');
+  assert.match(posts[1].body.question, /no tools/i);
+  assert.ok(!/node floorplan\/query\.mjs/.test(posts[0].body.system), 'the DSH prompt must not offer the shell');
+  assert.match(posts[0].body.system, /no tools/i);
+});
+
+test('when the model keeps asking to run tools, the map says so instead of showing the markup', async () => {
+  const dsh = await fakeDsh([TOOL_CALL, TOOL_CALL]);
+  const s = await serve({ ...noCli(), FLOORPLAN_DSH_ENDPOINT: writeEndpoint(dsh.url) });
+  const events = await ask(s, 'Does this app use Redis?');
+  assert.equal(pick(events, 'answer').length, 0);
+  const failures = pick(events, 'failure');
+  assert.equal(failures.length, 1);
+  assert.match(failures[0].message, /tool/i);
+  assert.ok(!JSON.stringify(events).includes('｜'));
+});
+
+test('the DSH prompt for a guided flow drops the shell and says there are no tools', async () => {
+  const dsh = await fakeDsh([JSON.stringify({ title: 'A map is made', steps: [{ id: 'n:skill', note: 'start' }] })]);
+  const s = await serve({ ...noCli(), FLOORPLAN_DSH_ENDPOINT: writeEndpoint(dsh.url) });
+  const events = await ask(s, 'Show how a map is made', 'flow');
+  const posts = dsh.calls.filter((c) => c.body);
+  assert.equal(posts.length, 1);
+  assert.ok(!/node floorplan\/query\.mjs/.test(posts[0].body.system), 'the flow prompt must not offer the shell');
+  assert.match(posts[0].body.system, /no tools/i);
+  assert.equal(pick(events, 'answer').length, 1);
+});
 
 before(() => { root = shopApp(); run('scan.mjs', root); run('build.mjs', root, '--no-claude-md', '--agent', 'dsh'); });
 after(async () => {

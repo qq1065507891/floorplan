@@ -233,7 +233,9 @@ function floorplanFlowInstructions(G, engine) {
     `You build guided flows for an interactive architecture map of the codebase "${G.project.name}". A flow is an ordered walkthrough: each step is one map item (module n:..., file f:..., endpoint r:..., or export s:...) and a note on what happens there.`,
     engine === 'cli'
       ? 'Find the items with `node floorplan/query.mjs find "<words>"`, `show <id>` and `path <fromId> <toId>`; read source files when you need to confirm the order of events.'
-      : 'Find the items with the tools find_items, get_item and dependency_path.',
+      : engine === 'dsh'
+        ? 'You have no tools and no file access in this session; use only the map summary included in this prompt, and say plainly when it does not cover a step.'
+        : 'Find the items with the tools find_items, get_item and dependency_path.',
     'Trace what the person asks for from its trigger (a user action, webhook, cron job) to its final effect (database write, external call, response).',
     'Use 3-9 steps. Prefer the most specific item that tells the story (an endpoint over its file, a file over its module), and make consecutive steps things that really call or import each other.',
     'Reply with JSON only: {"title", "description", "steps": [{"id", "note"}]}. Only use ids the map gave you.',
@@ -243,7 +245,9 @@ function floorplanFlowInstructions(G, engine) {
 function floorplanAskInstructions(G, engine) {
   const tools = engine === 'cli'
     ? `Query the map from the shell: \`node floorplan/query.mjs overview\`, \`node floorplan/query.mjs find "<words>" [--kind module|file|endpoint|symbol]\`, \`node floorplan/query.mjs show <id>\`, \`node floorplan/query.mjs path <fromId> <toId>\`. Every result is JSON with ids. Start with the map; read or grep source files when you need specifics the map does not have.`
-    : `Use the tools find_items, get_item and dependency_path to explore the map. You cannot read source files, so answer from the map's names, descriptions, endpoints and connections, and say so when a question needs the code itself.`;
+    : engine === 'dsh'
+      ? `You have no tools and no file access in this session. The map summary is part of this prompt: answer from it, and say plainly when it does not cover something.`
+      : `Use the tools find_items, get_item and dependency_path to explore the map. You cannot read source files, so answer from the map's names, descriptions, endpoints and connections, and say so when a question needs the code itself.`;
   const bp = G.meta?.blueprint;
   return [
     `You answer questions about the codebase "${G.project.name}" for someone exploring an interactive architecture map of it.`,
